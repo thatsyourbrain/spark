@@ -88,6 +88,11 @@ struct ContentView: View {
         .onChange(of: activeCategories) {
             if let filter, !activeCategories.contains(filter) { self.filter = nil }
         }
+        .onReceive(focus.$notice) { notice in
+            guard let notice else { return }
+            showFlash(notice)
+            DispatchQueue.main.async { focus.notice = nil }
+        }
         .onReceive(focus.$token) { _ in
             var reset = Transaction()
             reset.disablesAnimations = true

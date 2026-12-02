@@ -12,6 +12,8 @@ enum SparkMain {
         if CommandLine.arguments.contains("--self-test") {
             app.delegate = SelfTest.shared
         } else {
+            // Quit any other copy first, before this one loads the task list.
+            SingleInstance.takeOver()
             app.delegate = delegate
         }
         app.run()

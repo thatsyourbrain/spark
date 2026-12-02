@@ -1,5 +1,8 @@
 import AppKit
 import SwiftUI
+import UserNotifications
+
+private let UNNotificationDefaultActionIdentifierText = UNNotificationDefaultActionIdentifier
 
 /// `Spark --self-test`: checks reward logic, event handling, sounds, haptics, and real clicks in
 /// real Spark windows, then exits with 0 (all passed) or 1. Uses a throwaway task list, so it
@@ -54,6 +57,7 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         section("Honest snoozes"); snoozes()
         section("Smart nudge timing"); nudgeTiming()
         section("Apple Reminders import"); remindersImport()
+        section("Old notifications and one Spark at a time"); staleNotifications()
         rowSnapshot()
     }
 
@@ -514,6 +518,50 @@ extension SelfTest {
         let store = tempStore("import")
         check(store.importTasks([a, b, c]) == 3, "importing adds the reminders")
         check(store.importTasks([a, b, c]) == 0 && store.tasks.count == 3, "importing again doesn't duplicate them")
+    }
+
+    fileprivate func staleNotifications() {
+        let now = morning
+        var done = SparkTask(title: "Email Psychpharm for Pres tomm", due: now.addingTimeInterval(-3600))
+        done.completedAt = now.addingTimeInterval(-7200)
+        let open = SparkTask(title: "Quantif check", due: now.addingTimeInterval(-600))
+        let tasks = [done, open]
+        func route(_ action: String, _ id: UUID?) -> NotificationManager.Route {
+            NotificationManager.route(action: action, taskID: id, tasks: tasks, now: now, shortMinutes: 60, morningHour: 9)
+        }
+        let start = NotificationManager.Action.start.rawValue
+        check(route(start, done.id) == .alreadyDone, "Start on an old notification for a finished task says “already done”")
+        check(route(UNNotificationDefaultActionIdentifierText, done.id) == .alreadyDone, "tapping an old notification says “already done” too")
+        check(route(start, UUID()) == .gone, "Start for a deleted task says it was deleted")
+        check(route(start, open.id) == .start(open.id), "Start on a current notification starts the task")
+        check(route(NotificationManager.snoozePrefix + "afterLunch", open.id) == .snooze(open.id, at(13)),
+              "“After lunch” from a notification snoozes until 1 PM")
+        check(route(NotificationManager.Action.snooze.rawValue, open.id) == .snooze(open.id, now.addingTimeInterval(3600)),
+              "notifications from the old version still snooze")
+        check(route(UNNotificationDefaultActionIdentifierText, open.id) == .open, "tapping a current notification opens Spark")
+
+        let recap = (id: "recap", taskID: UUID?.none)
+        let stale = NotificationManager.staleDelivered([(id: "a", taskID: done.id), (id: "b", taskID: open.id),
+                                                        (id: "c", taskID: UUID()), recap],
+                                                       openTaskIDs: [open.id])
+        check(stale.sorted() == ["a", "c"], "old notifications for finished or deleted tasks are cleared; others stay")
+
+        // The bug itself: two copies with their own lists. Copy B never hears that A finished the task.
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("spark-selftest-twin-\(UUID().uuidString).json")
+        let a = TaskStore(storage: JSONStorage(url: url), ticking: false)
+        a.importTasks([SparkTask(title: "Shared", due: Date().addingTimeInterval(3600))])
+        let b = TaskStore(storage: JSONStorage(url: url), ticking: false)
+        let shared = a.tasks[0].id
+        a.complete(shared)
+        check(b.tasks.first { $0.id == shared }?.isDone == false,
+              "(why one copy matters) a second copy still thinks a finished task is open")
+        let mine = ProcessInfo.processInfo.processIdentifier
+        check(!SingleInstance.otherInstances().contains { $0.processIdentifier == mine },
+              "Spark never counts itself as another copy")
+        let installed = NSRunningApplication.runningApplications(withBundleIdentifier: "com.thatsyourbrain.spark")
+            .filter { $0.processIdentifier != mine }
+        check(Set(SingleInstance.otherInstances().map(\.processIdentifier)) == Set(installed.map(\.processIdentifier)),
+              "a running copy of Spark is found (\(installed.count) running besides this test)")
     }
 
     /// Set SPARK_SNAPSHOT_DIR to save a picture of rows in each new state.

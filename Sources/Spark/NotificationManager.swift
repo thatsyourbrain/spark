@@ -14,7 +14,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         case extend = "SPARK_EXTEND"
     }
 
-    static let snoozePrefix = "SPARK_SNOOZE_"
+    nonisolated static let snoozePrefix = "SPARK_SNOOZE_"
     static let category = "SPARK_TASK"
     static let blockStartCategory = "SPARK_BLOCK_START"
     static let blockEndCategory = "SPARK_BLOCK_END"
@@ -154,6 +154,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
     /// Replaces the whole queue with the soonest upcoming notices across all tasks.
     func reschedule(_ tasks: [SparkTask]) {
         lastTasks = tasks
+        sweepDelivered(openTaskIDs: Set(tasks.filter { !$0.isDone }.map(\.id)))
         guard AppSettings.shared.notificationsEnabled else {
             center.removeAllPendingNotificationRequests()
             return
@@ -205,6 +206,58 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger)) { error in
                 if let error { NSLog("Spark: failed to schedule reminder: \(error)") }
             }
+        }
+    }
+
+    // MARK: Responses
+
+    /// What a tap on a notification (or one of its buttons) should do.
+    enum Route: Equatable {
+        case start(UUID), done(UUID), extend(UUID), snooze(UUID, Date)
+        case open
+        /// The task was already checked off (e.g. an old notification): say so, don't act.
+        case alreadyDone
+        /// The task no longer exists.
+        case gone
+    }
+
+    nonisolated static func route(action: String, taskID: UUID?, tasks: [SparkTask], now: Date,
+                                  shortMinutes: Int, morningHour: Int) -> Route {
+        let acts = action.hasPrefix(snoozePrefix)
+            || [Action.start.rawValue, Action.done.rawValue, Action.extend.rawValue, Action.snooze.rawValue].contains(action)
+        guard let taskID else { return .open }
+        guard let task = tasks.first(where: { $0.id == taskID }) else { return .gone }
+        if task.isDone { return .alreadyDone }
+        guard acts else { return .open }
+        switch action {
+        case Action.start.rawValue: return .start(taskID)
+        case Action.done.rawValue: return .done(taskID)
+        case Action.extend.rawValue: return .extend(taskID)
+        case Action.snooze.rawValue: return .snooze(taskID, now.addingTimeInterval(TimeInterval(shortMinutes * 60)))
+        default:
+            let raw = String(action.dropFirst(snoozePrefix.count))
+            guard let choice = SnoozeChoice(rawValue: raw) else { return .open }
+            return .snooze(taskID, choice.date(from: now, shortMinutes: shortMinutes, morningHour: morningHour))
+        }
+    }
+
+    /// Delivered notifications that are now stale: their task is done or deleted.
+    nonisolated static func staleDelivered(_ delivered: [(id: String, taskID: UUID?)], openTaskIDs: Set<UUID>) -> [String] {
+        delivered.compactMap { item in
+            guard let taskID = item.taskID else { return nil }   // the weekly recap etc.
+            return openTaskIDs.contains(taskID) ? nil : item.id
+        }
+    }
+
+    /// Removes notifications for finished or deleted tasks from Notification Center.
+    func sweepDelivered(openTaskIDs: Set<UUID>) {
+        center.getDeliveredNotifications { delivered in
+            let items = delivered.map { n in
+                (id: n.request.identifier,
+                 taskID: (n.request.content.userInfo["taskID"] as? String).flatMap(UUID.init(uuidString:)))
+            }
+            let stale = NotificationManager.staleDelivered(items, openTaskIDs: openTaskIDs)
+            if !stale.isEmpty { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: stale) }
         }
     }
 

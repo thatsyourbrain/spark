@@ -6,6 +6,8 @@ import SwiftUI
 @MainActor
 final class PopoverFocus: ObservableObject {
     @Published var token = 0
+    /// A message to flash in the panel (e.g. after tapping an old notification).
+    @Published var notice: String?
 }
 
 @MainActor
@@ -124,23 +126,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notifications.recapProvider = { [weak self] in self?.store.recap() }
         notifications.onResponse = { [weak self] action, id in
             guard let self else { return }
-            switch action {
-            case NotificationManager.Action.start.rawValue:
-                if let id { _ = self.store.start(id) }
-            case NotificationManager.Action.snooze.rawValue:
-                if let id { self.store.snooze(id, for: TimeInterval(self.settings.snoozeMinutes * 60)) }
-            case NotificationManager.Action.done.rawValue:
-                if let id { self.store.complete(id) }
-            case NotificationManager.Action.extend.rawValue:
-                if let id { self.store.extend(id, by: NotificationManager.extendBy) }
-            case let snooze where snooze.hasPrefix(NotificationManager.snoozePrefix):
-                let raw = String(snooze.dropFirst(NotificationManager.snoozePrefix.count))
-                if let id, let choice = SnoozeChoice(rawValue: raw) {
-                    self.store.snooze(id, until: choice.date(from: Date(), shortMinutes: self.settings.snoozeMinutes,
-                                                             morningHour: self.settings.defaultHour))
-                }
-            default:
+            let route = NotificationManager.route(action: action, taskID: id, tasks: self.store.tasks, now: Date(),
+                                                  shortMinutes: self.settings.snoozeMinutes,
+                                                  morningHour: self.settings.defaultHour)
+            switch route {
+            case .start(let id): _ = self.store.start(id)
+            case .done(let id): self.store.complete(id)
+            case .extend(let id): self.store.extend(id, by: NotificationManager.extendBy)
+            case .snooze(let id, let date): self.store.snooze(id, until: date)
+            case .open: self.showPanel()
+            case .alreadyDone, .gone:
+                // An old notification: clear it and say what happened instead of silently doing nothing.
+                if let id { self.notifications.clearDelivered(for: id) }
                 self.showPanel()
+                self.focus.notice = route == .alreadyDone ? "Already done ✓ That was an old reminder"
+                                                          : "That task was deleted"
             }
         }
         store.refreshReminders()
