@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var clickMonitor: Any?
     private var pendingShrink: DispatchWorkItem?
     private var dashboardWindow: NSWindow?
+    private var welcomeWindow: NSWindow?
     private let dashboardState = DashboardState()
     private var settingsObserver: AnyCancellable?
     private var countObserver: AnyCancellable?
@@ -39,10 +40,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         RewardSounds.preload()
 
 
-        // First launch ever: show the board so a new user immediately sees what Spark is.
+        // First launch ever: a short welcome tour.
         if !UserDefaults.standard.bool(forKey: "hasLaunchedBefore") {
             UserDefaults.standard.set(true, forKey: "hasLaunchedBefore")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.openDashboard() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.showWelcome() }
+        }
+        NotificationCenter.default.addObserver(forName: .sparkShowWelcome, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.showWelcome() }
         }
 
         hotKey = HotKey { [weak self] in
@@ -183,7 +187,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return window
     }
 
+    // MARK: Welcome tour
+
+    func showWelcome() {
+        closePanel()
+        let window = welcomeWindow ?? makeWelcomeWindow()
+        welcomeWindow = window
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate()
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func makeWelcomeWindow() -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 560),
+                              styleMask: [.titled, .closable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.title = "Welcome to Spark"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = NSColor(red: 0.02, green: 0.024, blue: 0.035, alpha: 1)
+        let host = NSHostingView(rootView: WelcomeView { [weak self] in self?.finishWelcome() })
+        host.sizingOptions = []      // keep the window at 640×560 (the title bar is see-through)
+        window.contentView = host
+        window.delegate = self
+        return window
+    }
+
+    /// "Get Started": close the tour and drop the panel down from the menu bar, so it's clear where Spark lives.
+    private func finishWelcome() {
+        welcomeWindow?.close()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.showPanel() }
+    }
+
     func windowWillClose(_ notification: Notification) {
+        if (notification.object as? NSWindow) === welcomeWindow {
+            welcomeWindow = nil      // a fresh tour (from page 1) next time
+            if dashboardWindow?.isVisible != true { NSApp.setActivationPolicy(.accessory) }
+            return
+        }
         guard (notification.object as? NSWindow) === dashboardWindow else { return }
         dashboardState.showSettings = false
         // Back to a menu-bar-only app.
@@ -275,4 +320,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         keyMonitor = nil
         clickMonitor = nil
     }
+}
+
+extension Notification.Name {
+    /// Posted by Settings to replay the welcome tour.
+    static let sparkShowWelcome = Notification.Name("SparkShowWelcome")
 }

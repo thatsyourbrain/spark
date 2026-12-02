@@ -49,6 +49,7 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         section("Haptics"); haptics()
         section("Clicks in the menu bar panel"); await clicks(board: false)
         section("Clicks on the board"); await clicks(board: true)
+        section("Welcome tour"); await welcome()
     }
 
     // MARK: Reward logic
@@ -281,6 +282,43 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         }
 
         window.orderOut(nil)
+        NSApp.setActivationPolicy(.accessory)
+    }
+
+    private func welcome() async {
+        // Set SPARK_SNAPSHOT_DIR to also save a picture of each page.
+        let dir = ProcessInfo.processInfo.environment["SPARK_SNAPSHOT_DIR"].map { URL(fileURLWithPath: $0) }
+        for page in 0..<WelcomeView.pageCount {
+            let window = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 640, height: 560),
+                                  styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.appearance = NSAppearance(named: .darkAqua)
+            let host = NSHostingView(rootView: WelcomeView(startPage: page) {})
+            host.sizingOptions = []          // same as the app: the window keeps its size
+            window.contentView = host
+            windows.append(window)
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+            await wait(1.5)
+            let size = window.contentLayoutRect.size
+            let full = host.bounds.size
+            check(abs(full.width - 640) < 1 && abs(full.height - 560) < 1,
+                  "welcome page \(page + 1) fills a 640×560 window (got \(Int(full.width))×\(Int(full.height)), \(Int(size.height)) below the title bar)")
+            if let dir {
+                // Draws the view tree itself (window capture needs Screen Recording; glass shows as plain).
+                let renderer = ImageRenderer(content: WelcomeView(startPage: page) {}.environment(\.colorScheme, .dark))
+                renderer.scale = 2
+                if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+                   let rep = NSBitmapImageRep(data: tiff) {
+                    try? rep.representation(using: .png, properties: [:])?
+                        .write(to: dir.appendingPathComponent("welcome-\(page + 1).png"))
+                }
+            }
+            window.orderOut(nil)
+        }
         NSApp.setActivationPolicy(.accessory)
     }
 

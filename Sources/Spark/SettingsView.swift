@@ -94,6 +94,13 @@ struct SettingsView: View {
             row("Open at login", detail: "Start Spark automatically when you log in") {
                 Toggle("", isOn: $settings.launchAtLogin).toggleStyle(.switch).labelsHidden()
             }
+            row("Welcome tour", detail: "What Spark is for, how to use it, and themes") {
+                Button("Show again") {
+                    onClose()
+                    NotificationCenter.default.post(name: .sparkShowWelcome, object: nil)
+                }
+                .buttonStyle(.glass)
+            }
         }
     }
 
@@ -243,6 +250,7 @@ struct ThemeSwatch: View {
                         }
                     }
                     Text(palette.tagline).font(.system(size: 10)).foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.8)
                 }
                 .padding(.horizontal, 2)
             }
