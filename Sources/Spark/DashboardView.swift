@@ -268,6 +268,7 @@ struct DashboardView: View {
                 .onSubmit(submit)
             if let preview {
                 HStack(spacing: 6) {
+                    if let rank = preview.priority { PriorityBadge(rank: rank) }
                     if let due = preview.due {
                         Label(DueFormatter.string(for: due, now: store.now), systemImage: "calendar")
                             .font(.system(size: 12))
@@ -313,6 +314,9 @@ struct DashboardView: View {
                                    onDone: { task in
                                        withAnimation(spring) { store.complete(task.id) }
                                        showToast(Messages.pick(Messages.doneCheers, key: "done"))
+                                   },
+                                   onPriority: { task, rank in
+                                       withAnimation(spring) { store.setPriority(task.id, to: rank) }
                                    },
                                    onCategory: { task, c in
                                        withAnimation(spring) { store.setCategory(task.id, to: c) }
@@ -366,6 +370,7 @@ struct CategoryColumn: View {
     let now: Date
     let onStart: (SparkTask) -> StartReward?
     let onDone: (SparkTask) -> Void
+    let onPriority: (SparkTask, Int?) -> Void
     let onCategory: (SparkTask, TaskCategory) -> Void
     let onDelete: (SparkTask) -> Void
 
@@ -397,6 +402,7 @@ struct CategoryColumn: View {
                             onStart: { onStart(task) },
                             onDone: { onDone(task) },
                             onCategory: { onCategory(task, $0) },
+                            onPriority: { onPriority(task, $0) },
                             onDelete: { onDelete(task) })
                         .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity),
                                                 removal: .scale(scale: 0.94).combined(with: .opacity)))

@@ -117,6 +117,26 @@ final class SelfTest: NSObject, NSApplicationDelegate {
             check(c.weekday == 1 && c.hour == 19 && next > now, "recap is scheduled for Sunday 7 pm")
         } else { check(false, "recap is scheduled for Sunday 7 pm") }
 
+        // Priority tags: "#1" most important … "#5" least.
+        let ranked = TaskParser.parse("finish essay #2 #school by friday")
+        check(ranked.priority == 2 && ranked.category == .school && ranked.title == "Finish essay",
+              "“#2” sets the rank without touching the title or #tag (got “\(ranked.title)”)")
+        check(TaskParser.parse("call mom #1").priority == 1, "“#1” is most important")
+        check(TaskParser.parse("read chapter #6").priority == nil && TaskParser.parse("fix issue#3").priority == nil,
+              "only #1–#5 as their own word count as a rank")
+        check(TaskParser.parse("buy milk").priority == nil, "rank is optional")
+        let rankStore = TaskStore(storage: JSONStorage(url: FileManager.default.temporaryDirectory
+            .appendingPathComponent("spark-rank-\(UUID().uuidString).json")), ticking: false)
+        _ = rankStore.add("plain one tomorrow #work")
+        _ = rankStore.add("least #5 #work")
+        _ = rankStore.add("most #1 #work")
+        _ = rankStore.add("middle #3 #work")
+        check(rankStore.openTasks.map(\.priority) == [1, 3, 5, nil], "tasks under a tag are ordered #1 → #5, then unranked")
+        if let id = rankStore.openTasks.last?.id {
+            rankStore.setPriority(id, to: 2)
+            check(rankStore.openTasks.map(\.priority) == [1, 2, 3, 5], "changing a rank re-sorts the tag")
+        }
+
         // A file from before the reward system must still load, with its history rebuilt.
         let legacy = """
         {"stats":{"lastStartDay":"2026-12-01T10:00:00Z","streakDays":2,"totalStarts":3},

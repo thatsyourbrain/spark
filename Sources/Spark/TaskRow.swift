@@ -7,6 +7,8 @@ struct TaskRow: View {
     let onStart: () -> StartReward?
     let onDone: () -> Void
     let onCategory: (TaskCategory) -> Void
+    /// 1 (most important) … 5 (least), or nil to unrank.
+    let onPriority: (Int?) -> Void
     let onDelete: () -> Void
 
     @State private var hovering = false
@@ -100,6 +102,18 @@ struct TaskRow: View {
 
     private var subtitle: some View {
         HStack(spacing: 5) {
+            if let rank = task.priority {
+                Menu {
+                    priorityPicker
+                } label: {
+                    PriorityBadge(rank: rank)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Importance: #\(rank) of 5 (click to change)")
+            }
             Menu {
                 categoryPicker
             } label: {
@@ -164,8 +178,25 @@ struct TaskRow: View {
         }
         Button("Mark as Done", systemImage: "checkmark.circle", action: onDone)
         Menu("Category") { categoryPicker }
+        Menu("Priority") { priorityPicker }
         Divider()
         Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
+    }
+
+    @ViewBuilder
+    private var priorityPicker: some View {
+        ForEach(1...5, id: \.self) { rank in
+            Button {
+                onPriority(rank)
+            } label: {
+                let name = rank == 1 ? "  most important" : rank == 5 ? "  least important" : ""
+                Label("#\(rank)\(name)", systemImage: task.priority == rank ? "checkmark" : "\(rank).circle")
+            }
+        }
+        if task.priority != nil {
+            Divider()
+            Button("No priority", systemImage: "minus.circle") { onPriority(nil) }
+        }
     }
 
     @ViewBuilder
@@ -177,6 +208,25 @@ struct TaskRow: View {
                 Label(c.title, systemImage: c == task.category ? "checkmark" : c.symbol)
             }
         }
+    }
+}
+
+/// A small "#1"–"#5" chip: hotter for more important.
+struct PriorityBadge: View {
+    let rank: Int
+
+    private var strength: Double { [1.0, 0.78, 0.58, 0.42, 0.3][max(0, min(rank - 1, 4))] }
+
+    var body: some View {
+        Text("#\(rank)")
+            .font(.system(size: 9.5, weight: .heavy, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(rank <= 2 ? Color.white : Color.primary.opacity(0.85))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(Capsule().fill(Theme.primary.opacity(strength)))
+            .overlay(Capsule().strokeBorder(.white.opacity(rank == 1 ? 0.35 : 0.12), lineWidth: 0.5))
+            .shadow(color: rank == 1 ? Theme.primary.opacity(0.6) : .clear, radius: 4)
     }
 }
 

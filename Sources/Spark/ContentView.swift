@@ -217,6 +217,7 @@ struct ContentView: View {
     private func previewLine(_ p: ParsedTask) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "return")
+            if let rank = p.priority { PriorityBadge(rank: rank) }
             Text(p.title).lineLimit(1)
             if let due = p.due {
                 Text("·")
@@ -329,6 +330,9 @@ struct ContentView: View {
                         },
                         onCategory: { c in
                             withAnimation(spring) { store.setCategory(task.id, to: c) }
+                        },
+                        onPriority: { rank in
+                            withAnimation(spring) { store.setPriority(task.id, to: rank) }
                         },
                         onDelete: {
                             withAnimation(spring) { store.delete(task.id) }

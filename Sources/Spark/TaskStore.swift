@@ -47,6 +47,9 @@ final class TaskStore: ObservableObject {
 
     var openTasks: [SparkTask] {
         tasks.filter { !$0.isDone }.sorted { a, b in
+            // Ranked tasks first (#1 at the top), then by due date.
+            let ra = a.priority ?? 6, rb = b.priority ?? 6
+            if ra != rb { return ra < rb }
             switch (a.due, b.due) {
             case let (x?, y?): return x < y
             case (_?, nil): return true
@@ -78,7 +81,7 @@ final class TaskStore: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let parsed = TaskParser.parse(trimmed)
-        let task = SparkTask(title: parsed.title, due: parsed.due, category: parsed.category)
+        let task = SparkTask(title: parsed.title, due: parsed.due, category: parsed.category, priority: parsed.priority)
         tasks.append(task)
         commit()
         return task
@@ -134,6 +137,13 @@ final class TaskStore: ObservableObject {
     func setCategory(_ id: UUID, to category: TaskCategory) {
         guard let i = tasks.firstIndex(where: { $0.id == id }) else { return }
         tasks[i].category = category
+        commit()
+    }
+
+    /// 1 (most important) to 5 (least), or nil to unrank.
+    func setPriority(_ id: UUID, to priority: Int?) {
+        guard let i = tasks.firstIndex(where: { $0.id == id }) else { return }
+        tasks[i].priority = priority.flatMap { (1...5).contains($0) ? $0 : nil }
         commit()
     }
 

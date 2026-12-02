@@ -4,6 +4,7 @@ struct ParsedTask: Equatable {
     var title: String
     var due: Date?
     var category: TaskCategory = .personal
+    var priority: Int?
 }
 
 /// Turns "remember to email Kelly by tomorrow" into ("Email Kelly", tomorrow 9:00).
@@ -30,8 +31,21 @@ enum TaskParser {
         pattern: #"\d{1,2}\s*(:\d{2})?\s*(am|pm|a\.m\.|p\.m\.)|\d{1,2}:\d{2}|\b(noon|midday|midnight|morning|afternoon|evening|tonight|night|lunch|hour|hours|minute|minutes|mins?)\b|\bat\s+\d"#,
         options: [.caseInsensitive])
 
+    /// "#1" (most important) to "#5" (least), as its own word.
+    private static let priorityTag = try! NSRegularExpression(pattern: #"(?<![\w#])#([1-5])(?![\w])"#)
+
+    /// Pulls a "#1"–"#5" rank out of the text.
+    static func extractPriority(from text: String) -> (Int?, String) {
+        let ns = text as NSString
+        guard let match = priorityTag.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else {
+            return (nil, text)
+        }
+        return (Int(ns.substring(with: match.range(at: 1))), ns.replacingCharacters(in: match.range, with: " "))
+    }
+
     static func parse(_ raw: String, now: Date = Date(), calendar: Calendar = .current) -> ParsedTask {
-        let (taggedCategory, untagged) = CategoryClassifier.extractTag(from: raw)
+        let (priority, unranked) = extractPriority(from: raw)
+        let (taggedCategory, untagged) = CategoryClassifier.extractTag(from: unranked)
         let text = untagged.trimmingCharacters(in: .whitespacesAndNewlines)
         let ns = text as NSString
         var due: Date?
@@ -52,7 +66,7 @@ enum TaskParser {
         title = cleanup(title)
         if title.isEmpty { title = cleanup(text) }
         let category = taggedCategory ?? CategoryClassifier.classify(text)
-        return ParsedTask(title: title, due: due, category: category)
+        return ParsedTask(title: title, due: due, category: category, priority: priority)
     }
 
     /// NSDataDetector first, then a few common phrases it doesn't understand.

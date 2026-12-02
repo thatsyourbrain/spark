@@ -58,6 +58,7 @@ It downloads the latest Spark, puts it in Applications and opens it. You can [re
 | **Open Spark** | Click the **brain icon** in the menu bar (the number beside it is how many tasks are unfinished), or press **Option + Space** |
 | **Add a task** | Type it and press **Return**: *"finish essay by friday 5pm"*, *"call mom tonight"*, *"gym tomorrow #health"* |
 | **Close** | Press **Esc** or click anywhere else |
+| **Rank it** | Add **#1** (most important) to **#5** (least): *"finish essay #1 #school"*. Ranked tasks sort to the top of their tag. Right-click a task → Priority to change it |
 | **Start a task** | Click **Start** 🎉 (this stops its reminders) |
 | **Finish a task** | Click the circle next to it |
 | **See everything** | Click **⤢** for the big board, sorted by category |

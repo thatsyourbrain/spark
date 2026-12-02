@@ -11,11 +11,14 @@ struct SparkTask: Codable, Identifiable, Equatable {
     /// When set, reminders resume from this moment instead of `due`.
     var snoozedUntil: Date?
     var category: TaskCategory = .personal
+    /// Optional rank within its tag: 1 = most important … 5 = least. Set with "#1"–"#5".
+    var priority: Int?
 
-    init(title: String, due: Date?, category: TaskCategory = .personal) {
+    init(title: String, due: Date?, category: TaskCategory = .personal, priority: Int? = nil) {
         self.title = title
         self.due = due
         self.category = category
+        self.priority = priority
     }
 
     init(from decoder: Decoder) throws {
@@ -28,6 +31,7 @@ struct SparkTask: Codable, Identifiable, Equatable {
         completedAt = try c.decodeIfPresent(Date.self, forKey: .completedAt)
         snoozedUntil = try c.decodeIfPresent(Date.self, forKey: .snoozedUntil)
         category = (try? c.decodeIfPresent(TaskCategory.self, forKey: .category)) ?? CategoryClassifier.classify(title)
+        priority = (try? c.decodeIfPresent(Int.self, forKey: .priority)).flatMap { $0 }.flatMap { (1...5).contains($0) ? $0 : nil }
     }
 
     var isStarted: Bool { startedAt != nil }
