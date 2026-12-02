@@ -1,0 +1,11 @@
+# Build output
+.build/
+build/
+dist/
+
+# macOS
+.DS_Store
+
+# Local working notes and original art (a copy lives in Resources/Art)
+base instructions.md
+01 · Glowing neuron@1x.png
