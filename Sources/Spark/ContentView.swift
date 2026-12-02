@@ -352,15 +352,19 @@ struct ContentView: View {
     // MARK: Footer
 
     private var footer: some View {
-        HStack(spacing: 10) {
-            shortcut("⌥ Space", "open")
-            shortcut("↩", "add")
-            shortcut("#tag", "category")
-            Spacer()
-            footerIcon("arrow.up.left.and.arrow.down.right", help: "Open full screen") { onExpand(false) }
-            footerIcon("gearshape", help: "Settings") { onExpand(true) }
-            footerIcon("power", help: "Quit Spark") { NSApp.terminate(nil) }
+        HStack(spacing: 8) {
+            shortcut("⌥ Space", "open").help("Press Option + Space anywhere to open Spark")
+            shortcut("↩", "add").help("Press Return to add the task")
+            shortcut("#tag", "group").help("Add #school, #work, #health… to pick a category")
+            shortcut("#1–5", "rank").help("Add #1 (most important) to #5 (least) to rank it within its category")
+            Spacer(minLength: 4)
+            HStack(spacing: 6) {
+                footerIcon("arrow.up.left.and.arrow.down.right", help: "Open full screen") { onExpand(false) }
+                footerIcon("gearshape", help: "Settings") { onExpand(true) }
+                footerIcon("power", help: "Quit Spark") { NSApp.terminate(nil) }
+            }
         }
+        .lineLimit(1)
         .font(.system(size: 10))
         .foregroundStyle(.tertiary)
     }
@@ -379,7 +383,7 @@ struct ContentView: View {
     }
 
     private func shortcut(_ key: String, _ label: String) -> some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 2) {
             Text(key).fontWeight(.semibold).foregroundStyle(Theme.accent.opacity(0.7))
             Text(label)
         }
