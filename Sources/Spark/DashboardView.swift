@@ -323,6 +323,9 @@ struct DashboardView: View {
                                    },
                                    onDelete: { task in
                                        withAnimation(spring) { store.delete(task.id) }
+                                   },
+                                   onSnooze: { task, date in
+                                       withAnimation(spring) { store.snooze(task.id, until: date) }
                                    })
                         .offset(y: appeared ? 0 : 30)
                         .opacity(appeared ? 1 : 0)
@@ -373,6 +376,7 @@ struct CategoryColumn: View {
     let onPriority: (SparkTask, Int?) -> Void
     let onCategory: (SparkTask, TaskCategory) -> Void
     let onDelete: (SparkTask) -> Void
+    var onSnooze: ((SparkTask, Date) -> Void)? = nil
 
     private let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
 
@@ -403,7 +407,8 @@ struct CategoryColumn: View {
                             onDone: { onDone(task) },
                             onCategory: { onCategory(task, $0) },
                             onPriority: { onPriority(task, $0) },
-                            onDelete: { onDelete(task) })
+                            onDelete: { onDelete(task) },
+                            onSnooze: { date in onSnooze?(task, date) })
                         .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity),
                                                 removal: .scale(scale: 0.94).combined(with: .opacity)))
                 }

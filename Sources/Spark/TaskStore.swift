@@ -26,6 +26,8 @@ final class TaskStore: ObservableObject {
     private var timer: Timer?
     private var ticks = 0
     private var ignitions: [UUID: DispatchWorkItem] = [:]
+    /// Fires at the next moment a time block starts or ends.
+    private var boundary: DispatchWorkItem?
 
     init(storage: JSONStorage<SparkData> = JSONStorage(filename: "tasks.json"), ticking: Bool = true) {
         self.storage = storage
@@ -35,9 +37,10 @@ final class TaskStore: ObservableObject {
         rewards = data.rewards
         RewardEngine.rollOver(&rewards, now: Date())
         // Tasks started in the last two minutes (before a relaunch) still get to ignite.
-        for task in tasks where !task.isDone {
+        for task in tasks where !task.isDone && !task.ranByItself {
             if let started = task.startedAt { scheduleIgnition(task.id, startedAt: started) }
         }
+        runBlocks(at: Date(), save: true)
         if ticking {
             timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.tick() }
@@ -81,10 +84,12 @@ final class TaskStore: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let parsed = TaskParser.parse(trimmed)
-        let task = SparkTask(title: parsed.title, due: parsed.due, category: parsed.category, priority: parsed.priority)
+        let task = SparkTask(title: parsed.title, due: parsed.due, category: parsed.category,
+                             priority: parsed.priority, endsAt: parsed.endsAt)
         tasks.append(task)
         commit()
-        return task
+        runBlocks(at: Date(), save: true)
+        return tasks.first { $0.id == task.id } ?? task
     }
 
     /// Starts a task and decides its reward. Returns nil if it was already started or done.
@@ -128,10 +133,78 @@ final class TaskStore: ObservableObject {
     }
 
     func snooze(_ id: UUID, for interval: TimeInterval = 3600) {
-        guard let i = tasks.firstIndex(where: { $0.id == id }) else { return }
-        tasks[i].snoozedUntil = Date().addingTimeInterval(interval)
+        snooze(id, until: Date().addingTimeInterval(interval))
+    }
+
+    /// Reminders pause until a real moment ("after lunch", "tomorrow 9 AM"), and the snooze is counted.
+    func snooze(_ id: UUID, until date: Date) {
+        guard let i = tasks.firstIndex(where: { $0.id == id }), !tasks[i].isDone else { return }
+        tasks[i].snoozedUntil = date
+        tasks[i].snoozeCount += 1
         onRemindersCleared?(id)
         commit()
+    }
+
+    /// Gives a time block more time ("+30 min" from its time's-up notice).
+    func extend(_ id: UUID, by interval: TimeInterval, now: Date = Date()) {
+        guard let i = tasks.firstIndex(where: { $0.id == id }), let end = tasks[i].endsAt, !tasks[i].isDone else { return }
+        tasks[i].endsAt = max(end, now).addingTimeInterval(interval)
+        onRemindersCleared?(id)
+        self.now = now
+        commit()
+    }
+
+    /// Adds tasks brought in from elsewhere (Apple Reminders), skipping any already imported.
+    /// Returns how many were new.
+    @discardableResult
+    func importTasks(_ incoming: [SparkTask]) -> Int {
+        var seen = Set(tasks.compactMap(\.sourceID))
+        var added = 0
+        for task in incoming {
+            if let source = task.sourceID {
+                guard !seen.contains(source) else { continue }
+                seen.insert(source)
+            }
+            tasks.append(task)
+            added += 1
+        }
+        if added > 0 {
+            commit()
+            runBlocks(at: Date(), save: true)
+        }
+        return added
+    }
+
+    // MARK: Time blocks
+
+    /// Time blocks whose start time has arrived begin running by themselves.
+    /// (No spark: the reward is for pressing Start, which you can still do early.)
+    func runBlocks(at date: Date, save: Bool) {
+        var changed = false
+        for i in tasks.indices where tasks[i].isBlock && !tasks[i].isStarted && !tasks[i].isDone {
+            if let due = tasks[i].due, due <= date {
+                tasks[i].startedAt = due
+                onRemindersCleared?(tasks[i].id)
+                changed = true
+            }
+        }
+        now = date
+        if changed && save { commit() }
+        scheduleBoundary()
+    }
+
+    /// Wakes up exactly when the next block starts or ends, so rows flip on time (not at the next minute tick).
+    private func scheduleBoundary() {
+        boundary?.cancel()
+        let current = Date()
+        let next = tasks.filter { $0.isBlock && !$0.isDone }
+            .flatMap { [$0.due, $0.endsAt].compactMap { $0 } }
+            .filter { $0 > current }
+            .min()
+        guard let next else { return }
+        let work = DispatchWorkItem { [weak self] in self?.runBlocks(at: Date(), save: true) }
+        boundary = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + next.timeIntervalSince(current) + 0.5, execute: work)
     }
 
     func setCategory(_ id: UUID, to category: TaskCategory) {
@@ -199,6 +272,7 @@ final class TaskStore: ObservableObject {
     private func tick() {
         now = Date()
         ticks += 1
+        runBlocks(at: now, save: true)
         if RewardEngine.weekStart(of: now) != rewards.network.weekStart {
             RewardEngine.rollOver(&rewards, now: now)
             commit()

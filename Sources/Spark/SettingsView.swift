@@ -8,6 +8,9 @@ struct SettingsView: View {
 
     @State private var confirmClear = false
     @State private var confirmReset = false
+    @State private var importStatus: String?
+    @State private var importing = false
+    @State private var calendarAccess = NudgeTiming.shared.calendarAccess
 
     private let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
 
@@ -101,6 +104,37 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.glass)
             }
+            row("Apple Reminders", detail: importStatus ?? "Copy your open reminders into Spark (Reminders isn’t changed)") {
+                Button(importing ? "Importing…" : "Import") { importReminders() }
+                    .buttonStyle(.glass)
+                    .disabled(importing)
+            }
+        }
+    }
+
+    private func importReminders() {
+        importing = true
+        Task { @MainActor in
+            defer { importing = false }
+            do {
+                let items = try await RemindersImport.fetch()
+                let tasks = items.map { RemindersImport.task(from: $0, defaultHour: settings.defaultHour) }
+                let added = store.importTasks(tasks)
+                let skipped = tasks.count - added
+                importStatus = items.isEmpty ? "No open reminders found"
+                    : "Imported \(added) reminder\(added == 1 ? "" : "s")" + (skipped > 0 ? " · \(skipped) already here" : "")
+            } catch {
+                importStatus = "Spark needs access: System Settings → Privacy & Security → Reminders"
+            }
+        }
+    }
+
+    private var meetingDetail: String {
+        guard settings.holdDuringMeetings else { return "Nudges that land in a meeting wait until it ends" }
+        switch calendarAccess {
+        case .fullAccess: return "Nudges that land in a meeting wait until it ends"
+        case .notDetermined: return "Spark will ask to read your calendar"
+        default: return "Needs Calendar access: System Settings → Privacy & Security → Calendars"
         }
     }
 
@@ -121,6 +155,21 @@ struct SettingsView: View {
                     ForEach(AppSettings.snoozeOptions, id: \.self) { Text(AppSettings.durationLabel($0)).tag($0) }
                 }
                 .labelsHidden().fixedSize()
+            }
+            .disabled(!settings.notificationsEnabled)
+            row("Hold during meetings", detail: meetingDetail) {
+                Toggle("", isOn: $settings.holdDuringMeetings).toggleStyle(.switch).labelsHidden()
+                    .onChange(of: settings.holdDuringMeetings) { _, on in
+                        guard on else { return }
+                        NudgeTiming.shared.requestCalendarAccessIfNeeded { _ in
+                            calendarAccess = NudgeTiming.shared.calendarAccess
+                            store.refreshReminders()
+                        }
+                    }
+            }
+            .disabled(!settings.notificationsEnabled)
+            row("Wait until I’m back", detail: "No nudges to an empty room: one when you return to your Mac") {
+                Toggle("", isOn: $settings.waitWhenAway).toggleStyle(.switch).labelsHidden()
             }
             .disabled(!settings.notificationsEnabled)
             row("Preview") {

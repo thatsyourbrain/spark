@@ -13,12 +13,19 @@ struct SparkTask: Codable, Identifiable, Equatable {
     var category: TaskCategory = .personal
     /// Optional rank within its tag: 1 = most important … 5 = least. Set with "#1"–"#5".
     var priority: Int?
+    /// For a time block ("2–4pm"): when it ends. `due` is when it begins.
+    var endsAt: Date?
+    /// How many times it's been snoozed (shown honestly, never as guilt).
+    var snoozeCount = 0
+    /// The Apple Reminders item this came from, so importing twice doesn't duplicate it.
+    var sourceID: String?
 
-    init(title: String, due: Date?, category: TaskCategory = .personal, priority: Int? = nil) {
+    init(title: String, due: Date?, category: TaskCategory = .personal, priority: Int? = nil, endsAt: Date? = nil) {
         self.title = title
         self.due = due
         self.category = category
         self.priority = priority
+        if let due, let endsAt, endsAt > due { self.endsAt = endsAt }
     }
 
     init(from decoder: Decoder) throws {
@@ -32,18 +39,41 @@ struct SparkTask: Codable, Identifiable, Equatable {
         snoozedUntil = try c.decodeIfPresent(Date.self, forKey: .snoozedUntil)
         category = (try? c.decodeIfPresent(TaskCategory.self, forKey: .category)) ?? CategoryClassifier.classify(title)
         priority = (try? c.decodeIfPresent(Int.self, forKey: .priority)).flatMap { $0 }.flatMap { (1...5).contains($0) ? $0 : nil }
+        endsAt = try? c.decodeIfPresent(Date.self, forKey: .endsAt)
+        snoozeCount = (try? c.decodeIfPresent(Int.self, forKey: .snoozeCount)).flatMap { $0 } ?? 0
+        sourceID = try? c.decodeIfPresent(String.self, forKey: .sourceID)
     }
 
     var isStarted: Bool { startedAt != nil }
     var isDone: Bool { completedAt != nil }
 
-    /// Reminders keep firing until the task is started or done.
-    var needsReminders: Bool { due != nil && !isStarted && !isDone }
+    /// A task with a start and an end time ("gym 5–6pm"). It runs by itself at the start time.
+    var isBlock: Bool { due != nil && endsAt != nil }
+
+    /// Inside its time block and not checked off yet.
+    func isRunning(at now: Date) -> Bool {
+        guard let due, let endsAt, !isDone else { return false }
+        return due <= now && now < endsAt
+    }
+
+    /// A time block that began running at its start time (rather than by pressing Start).
+    var ranByItself: Bool { isBlock && startedAt != nil && startedAt == due }
+
+    /// Its block is over but it hasn't been checked off.
+    func hasEnded(at now: Date) -> Bool {
+        guard let endsAt, !isDone else { return false }
+        return now >= endsAt
+    }
+
+    /// Repeating nudges keep firing until the task is started or done.
+    /// Time blocks get a "starting now" and a "time's up" notice instead.
+    var needsReminders: Bool { due != nil && !isStarted && !isDone && !isBlock }
 
     /// The moment the reminder cadence is anchored to.
     var reminderAnchor: Date? { snoozedUntil ?? due }
 
     func isOverdue(at now: Date) -> Bool {
+        if isBlock { return hasEnded(at: now) }
         guard let due, !isStarted, !isDone else { return false }
         return due < now
     }
@@ -106,15 +136,41 @@ struct SparkData: Codable {
 
 enum DueFormatter {
     static func string(for date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
-        let time = date.formatted(date: .omitted, time: .shortened)
-        if calendar.isDate(date, inSameDayAs: now) { return "Today \(time)" }
-        if calendar.isDateInTomorrow(date) { return "Tomorrow \(time)" }
-        if calendar.isDateInYesterday(date) { return "Yesterday \(time)" }
+        "\(day(date, now: now, calendar: calendar)) \(time(date))"
+    }
+
+    /// "Today 2:00–4:00 PM" (the AM/PM is said once when both ends share it).
+    static func range(from start: Date, to end: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let a = time(start), b = time(end)
+        guard calendar.isDate(start, inSameDayAs: end) else {
+            return "\(string(for: start, now: now, calendar: calendar)) – \(string(for: end, now: now, calendar: calendar))"
+        }
+        var first = a
+        if let ra = a.range(of: #"\s[^\d\s:.]+$"#, options: .regularExpression),
+           let rb = b.range(of: #"\s[^\d\s:.]+$"#, options: .regularExpression),
+           a[ra] == b[rb] {
+            first = String(a[..<ra.lowerBound])
+        }
+        return "\(day(start, now: now, calendar: calendar)) \(first)–\(b)"
+    }
+
+    static func time(_ date: Date) -> String { date.formatted(date: .omitted, time: .shortened) }
+
+    /// "1h 20m", "45m", "under a minute".
+    static func remaining(_ seconds: TimeInterval) -> String {
+        let minutes = Int((seconds / 60).rounded(.up))
+        if minutes < 1 { return "under a minute" }
+        if minutes < 60 { return "\(minutes)m" }
+        return minutes % 60 == 0 ? "\(minutes / 60)h" : "\(minutes / 60)h \(minutes % 60)m"
+    }
+
+    private static func day(_ date: Date, now: Date, calendar: Calendar) -> String {
+        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
+        if calendar.isDateInTomorrow(date) { return "Tomorrow" }
+        if calendar.isDateInYesterday(date) { return "Yesterday" }
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
                                            to: calendar.startOfDay(for: date)).day ?? 99
-        if days > 0 && days < 7 {
-            return "\(date.formatted(.dateTime.weekday(.abbreviated))) \(time)"
-        }
-        return "\(date.formatted(.dateTime.month(.abbreviated).day())), \(time)"
+        if days > 0 && days < 7 { return date.formatted(.dateTime.weekday(.abbreviated)) }
+        return "\(date.formatted(.dateTime.month(.abbreviated).day())),"
     }
 }

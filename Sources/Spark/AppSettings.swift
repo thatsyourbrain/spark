@@ -13,6 +13,10 @@ final class AppSettings: ObservableObject {
     @Published var snoozeMinutes: Int { didSet { save() } }
     /// Hour used when you name a day but no time ("tomorrow" → 9am).
     @Published var defaultHour: Int { didSet { save() } }
+    /// Hold nudges while a calendar event is on; send them when it ends.
+    @Published var holdDuringMeetings: Bool { didSet { save() } }
+    /// Don't nudge an empty room: wait until you're back at the Mac.
+    @Published var waitWhenAway: Bool { didSet { save() } }
 
     // Sound
     @Published var soundEnabled: Bool { didSet { save() } }
@@ -70,6 +74,8 @@ final class AppSettings: ObservableObject {
         repeatMinutes = value("repeatMinutes", 30)
         snoozeMinutes = value("snoozeMinutes", 60)
         defaultHour = value("defaultHour", 9)
+        holdDuringMeetings = value("holdDuringMeetings", true)
+        waitWhenAway = value("waitWhenAway", true)
         soundEnabled = value("soundEnabled", true)
         volume = value("volume", 0.6)
         hapticsEnabled = value("hapticsEnabled", true)
@@ -109,6 +115,8 @@ final class AppSettings: ObservableObject {
         defaults.set(repeatMinutes, forKey: "repeatMinutes")
         defaults.set(snoozeMinutes, forKey: "snoozeMinutes")
         defaults.set(defaultHour, forKey: "defaultHour")
+        defaults.set(holdDuringMeetings, forKey: "holdDuringMeetings")
+        defaults.set(waitWhenAway, forKey: "waitWhenAway")
         defaults.set(soundEnabled, forKey: "soundEnabled")
         defaults.set(volume, forKey: "volume")
         defaults.set(hapticsEnabled, forKey: "hapticsEnabled")
@@ -124,7 +132,7 @@ final class AppSettings: ObservableObject {
         RewardSounds.volume = Float(volume)
     }
 
-    static func durationLabel(_ minutes: Int) -> String {
+    nonisolated static func durationLabel(_ minutes: Int) -> String {
         minutes < 60 ? "\(minutes) min" : minutes % 60 == 0 ? "\(minutes / 60) hr" : "\(minutes / 60) hr \(minutes % 60) min"
     }
 

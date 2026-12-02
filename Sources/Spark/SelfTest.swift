@@ -50,6 +50,11 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         section("Clicks in the menu bar panel"); await clicks(board: false)
         section("Clicks on the board"); await clicks(board: true)
         section("Welcome tour"); await welcome()
+        section("Time blocks"); timeBlocks()
+        section("Honest snoozes"); snoozes()
+        section("Smart nudge timing"); nudgeTiming()
+        section("Apple Reminders import"); remindersImport()
+        rowSnapshot()
     }
 
     // MARK: Reward logic
@@ -334,5 +339,210 @@ final class SelfTest: NSObject, NSApplicationDelegate {
                                              eventNumber: eventNumber, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)
         else { return }
         NSApp.postEvent(event, atStart: false)
+    }
+}
+
+// MARK: - Time blocks, snoozes, timing, import
+
+extension SelfTest {
+    /// A fixed Wednesday at 10:00 local time, so parsing doesn't depend on when the test runs.
+    private var morning: Date {
+        Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 2, hour: 10, minute: 0))!
+    }
+
+    private func at(_ hour: Int, _ minute: Int = 0, dayOffset: Int = 0) -> Date {
+        let cal = Calendar.current
+        let day = cal.date(byAdding: .day, value: dayOffset, to: morning)!
+        return cal.date(bySettingHour: hour, minute: minute, second: 0, of: day)!
+    }
+
+    private func tempStore(_ name: String) -> TaskStore {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("spark-selftest-\(name)-\(UUID().uuidString).json")
+        return TaskStore(storage: JSONStorage(url: url), ticking: false)
+    }
+
+    fileprivate func timeBlocks() {
+        func block(_ text: String) -> ParsedTask { TaskParser.parse(text, now: morning) }
+        func expect(_ text: String, _ start: Date, _ end: Date, title: String? = nil, category: TaskCategory? = nil) {
+            let p = block(text)
+            var ok = p.due == start && p.endsAt == end
+            if let title { ok = ok && p.title == title }
+            if let category { ok = ok && p.category == category }
+            check(ok, "“\(text)” → \(title ?? p.title), \(DueFormatter.range(from: start, to: end, now: morning))"
+                  + (ok ? "" : " (got \(p.title): \(String(describing: p.due)) – \(String(describing: p.endsAt)))"))
+        }
+        expect("gym 2-4pm", at(14), at(16), title: "Gym")
+        expect("study 2pm to 4:30pm #school", at(14), at(16, 30), title: "Study", category: .school)
+        expect("meeting tomorrow 11-1pm", at(11, dayOffset: 1), at(13, dayOffset: 1), title: "Meeting")
+        expect("work from 9 to 5", at(9), at(17), title: "Work")                              // still on today: it's running
+        expect("call mom between 1 and 3pm", at(13), at(15), title: "Call mom")
+        expect("14:00–16:00 deep work", at(14), at(16), title: "Deep work")
+        expect("walk 8-9am", at(8, dayOffset: 1), at(9, dayOffset: 1), title: "Walk")       // already over today → tomorrow
+        expect("10am-2 lab", at(10), at(14), title: "Lab")
+        check(block("read chapters 1-2").endsAt == nil, "“read chapters 1-2” is not a time block")
+        let plain = block("email prof tomorrow 3pm")
+        check(plain.endsAt == nil && plain.due == at(15, dayOffset: 1), "“email prof tomorrow 3pm” is still a plain due time")
+
+        // Running, ended, and how it shows.
+        var gym = SparkTask(title: "Gym", due: at(14), endsAt: at(16))
+        check(gym.isBlock && !gym.needsReminders, "a time block doesn't get repeating nudges")
+        check(!gym.isRunning(at: at(13)) && gym.isRunning(at: at(15)) && !gym.isRunning(at: at(16)),
+              "a block runs from its start until its end")
+        check(!gym.isOverdue(at: at(15)) && gym.isOverdue(at: at(16, 1)), "a block is only overdue once it has ended")
+        gym.completedAt = at(16, 5)
+        check(!gym.hasEnded(at: at(17)), "a checked-off block isn't waiting any more")
+        let label = DueFormatter.range(from: at(14), to: at(16), now: morning)
+        let meridiems = label.components(separatedBy: "PM").count - 1
+        check(label.hasPrefix("Today") && label.contains("2:00") && label.contains("4:00") && meridiems == 1,
+              "range reads naturally (\(label))")
+        check(DueFormatter.remaining(80 * 60) == "1h 20m" && DueFormatter.remaining(45 * 60) == "45m",
+              "time left reads as 1h 20m / 45m")
+
+        // The store starts a block by itself, with no spark.
+        let store = tempStore("blocks")
+        let now = Date()
+        let running = SparkTask(title: "Focus", due: now.addingTimeInterval(-600), endsAt: now.addingTimeInterval(3000))
+        let later = SparkTask(title: "Later", due: now.addingTimeInterval(7200), endsAt: now.addingTimeInterval(9000))
+        let sparksBefore = store.rewards.log.count
+        store.importTasks([running, later])
+        let r = store.tasks.first { $0.id == running.id }
+        check(r?.isStarted == true && r?.startedAt == running.due, "a block whose start time has come is running")
+        check(r?.ranByItself == true && store.rewards.log.count == sparksBefore, "running by itself gives no spark (Start does)")
+        check(store.tasks.first { $0.id == later.id }?.isStarted == false, "a later block waits for its start time")
+        store.runBlocks(at: now.addingTimeInterval(7300), save: false)
+        check(store.tasks.first { $0.id == later.id }?.isStarted == true, "it starts when its time arrives")
+        let ended = SparkTask(title: "Ended", due: now.addingTimeInterval(-7200), endsAt: now.addingTimeInterval(-60))
+        store.importTasks([ended])
+        store.extend(ended.id, by: 1800, now: now)
+        let extended = store.tasks.first { $0.id == ended.id }?.endsAt ?? .distantPast
+        check(abs(extended.timeIntervalSince(now.addingTimeInterval(1800))) < 1, "“Need 30 more min” moves the end to 30 min from now")
+        store.complete(ended.id)
+        check(store.tasks.first { $0.id == ended.id }?.isDone == true, "a block can be checked off")
+        check(store.add("standup 9:00-9:15am")?.endsAt != nil, "typing a range creates a time block")
+    }
+
+    fileprivate func snoozes() {
+        let nine = at(9), three = at(15), eight = at(20)
+        let at9 = SnoozeChoice.offered(at: nine, shortMinutes: 60)
+        let at3 = SnoozeChoice.offered(at: three, shortMinutes: 60)
+        let at8 = SnoozeChoice.offered(at: eight, shortMinutes: 60)
+        check(at9.contains(.afterLunch) && at9.contains(.evening), "in the morning: after lunch and this evening are offered")
+        check(!at3.contains(.afterLunch) && at3.contains(.evening), "in the afternoon: no “after lunch”")
+        check(!at8.contains(.afterLunch) && !at8.contains(.evening) && at8.contains(.tomorrowMorning),
+              "at night: only short snoozes and tomorrow morning")
+        check(!SnoozeChoice.offered(at: nine, shortMinutes: 120).contains(.twoHours), "no duplicate “2 hours” when Snooze for is 2 hours")
+        check(SnoozeChoice.afterLunch.date(from: nine, shortMinutes: 60) == at(13), "after lunch = 1 PM today")
+        check(SnoozeChoice.evening.date(from: nine, shortMinutes: 60) == at(19), "this evening = 7 PM today")
+        check(SnoozeChoice.tomorrowMorning.date(from: eight, shortMinutes: 60, morningHour: 8) == at(8, dayOffset: 1),
+              "tomorrow morning follows your default hour")
+        check(NotificationManager.snoozeCategory(for: nine, shortMinutes: 60) != NotificationManager.snoozeCategory(for: eight, shortMinutes: 60),
+              "notifications offer different snoozes morning vs night")
+
+        let store = tempStore("snooze")
+        let task = SparkTask(title: "Essay", due: Date().addingTimeInterval(-60))
+        store.importTasks([task])
+        store.snooze(task.id, until: Date().addingTimeInterval(3600))
+        store.snooze(task.id, until: Date().addingTimeInterval(7200))
+        let snoozed = store.tasks.first { $0.id == task.id }
+        check(snoozed?.snoozeCount == 2, "snoozes are counted (2×)")
+        check(snoozed.map { Messages.notificationSubtitle(for: $0).contains("snoozed 2×") } == true,
+              "the notification says how many times (honest, not guilt)")
+        var many = task; many.snoozeCount = 4
+        check(Messages.notificationSubtitle(for: many).contains("2 minutes"), "after a few snoozes it suggests a smaller start")
+        let data = try? JSONEncoder().encode(snoozed)
+        let back = data.flatMap { try? JSONDecoder().decode(SparkTask.self, from: $0) }
+        check(back?.snoozeCount == 2, "the count survives saving")
+    }
+
+    fileprivate func nudgeTiming() {
+        let now = morning
+        let essay = SparkTask(title: "Essay", due: now.addingTimeInterval(10 * 60))
+        let half = TimeInterval(30 * 60)
+        let plain = NotificationManager.plan([essay], now: now, interval: half, perTask: 4)
+        check(plain.count == 4 && plain.first?.date == essay.due, "without meetings: 4 nudges from the due time")
+
+        let meeting = DateInterval(start: now.addingTimeInterval(5 * 60), end: now.addingTimeInterval(60 * 60))
+        let held = NotificationManager.plan([essay], now: now, interval: half, perTask: 4, busy: [meeting])
+        check(held.first?.date == meeting.end.addingTimeInterval(60), "a nudge during a meeting waits until a minute after it ends")
+        check(held.count == 3 && !held.contains { meeting.contains($0.date) },
+              "nudges inside the meeting collapse into one (\(held.count) left)")
+        let backToBack = [meeting, DateInterval(start: meeting.end, end: meeting.end.addingTimeInterval(1800))]
+        check(NudgeTiming.shift(now.addingTimeInterval(600), outOf: backToBack) == meeting.end.addingTimeInterval(1860),
+              "back-to-back meetings: it waits for both")
+
+        let away = NotificationManager.plan([essay], now: now, interval: half, perTask: 4, away: true)
+        check(away.isEmpty, "while you're away, no nudges are queued")
+        let quiet = NotificationManager.plan([essay], now: now, interval: half, perTask: 4, quietUntil: now.addingTimeInterval(20 * 60))
+        check(quiet.count == 3 && quiet.first!.date > now.addingTimeInterval(20 * 60), "after a welcome-back nudge, the next one waits")
+
+        let gym = SparkTask(title: "Gym", due: now.addingTimeInterval(3600), endsAt: now.addingTimeInterval(7200))
+        let blocks = NotificationManager.plan([gym], now: now, interval: half, perTask: 4, busy: [meeting], away: true)
+        check(blocks.map(\.kind) == [.blockStart, .blockEnd] && blocks.first?.date == gym.due,
+              "a block gets “starting now” and “time's up” notices, exactly on time")
+
+        var urgent = SparkTask(title: "Pay rent", due: now.addingTimeInterval(-3600)); urgent.priority = 1
+        let casual = SparkTask(title: "Tidy desk", due: now.addingTimeInterval(-7200))
+        let future = SparkTask(title: "Later", due: now.addingTimeInterval(3600))
+        check(NotificationManager.welcomeBackTask([casual, urgent, future], now: now)?.id == urgent.id,
+              "welcome back brings up the most important waiting task")
+        check(NotificationManager.welcomeBackTask([future], now: now) == nil, "nothing waiting → no welcome-back nudge")
+        check(NudgeTiming.idleSeconds() >= 0, "idle time can be read (\(Int(NudgeTiming.idleSeconds())) s)")
+    }
+
+    fileprivate func remindersImport() {
+        check(RemindersImport.priority(fromEventKit: 1) == 1 && RemindersImport.priority(fromEventKit: 5) == 3
+              && RemindersImport.priority(fromEventKit: 9) == 5 && RemindersImport.priority(fromEventKit: 0) == nil,
+              "Reminders priority → #1 / #3 / #5 / none")
+        check(RemindersImport.category(list: "School", title: "Lab report") == .school, "list “School” → School")
+        check(RemindersImport.category(list: "Work Stuff", title: "Slides") == .work, "list “Work Stuff” → Work")
+        check(RemindersImport.category(list: "Reminders", title: "Pay the electricity bill")
+              == CategoryClassifier.classify("Pay the electricity bill"), "a generic list falls back to the title")
+
+        let dayOnly = ImportedReminder(id: "r1", title: " Renew passport ",
+                                       due: DateComponents(year: 2026, month: 12, day: 3), priority: 5, listName: "Personal")
+        let timed = ImportedReminder(id: "r2", title: "Call dentist",
+                                     due: DateComponents(year: 2026, month: 12, day: 3, hour: 15, minute: 30), priority: 0, listName: "Health")
+        let undated = ImportedReminder(id: "r3", title: "Read book", due: nil, priority: 0, listName: "Personal")
+        let a = RemindersImport.task(from: dayOnly, defaultHour: 9)
+        let b = RemindersImport.task(from: timed)
+        let c = RemindersImport.task(from: undated)
+        check(a.title == "Renew passport" && a.due == at(9, dayOffset: 1) && a.priority == 3 && a.sourceID == "r1",
+              "a reminder with only a day lands at your default hour")
+        check(b.due == at(15, 30, dayOffset: 1) && b.category == .health, "a timed reminder keeps its time")
+        check(c.due == nil, "an undated reminder stays undated")
+
+        let store = tempStore("import")
+        check(store.importTasks([a, b, c]) == 3, "importing adds the reminders")
+        check(store.importTasks([a, b, c]) == 0 && store.tasks.count == 3, "importing again doesn't duplicate them")
+    }
+
+    /// Set SPARK_SNAPSHOT_DIR to save a picture of rows in each new state.
+    fileprivate func rowSnapshot() {
+        guard let dir = ProcessInfo.processInfo.environment["SPARK_SNAPSHOT_DIR"] else { return }
+        let now = Date()
+        let upcoming = SparkTask(title: "Gym", due: now.addingTimeInterval(3600), category: .health, endsAt: now.addingTimeInterval(7200))
+        var running = SparkTask(title: "Deep work on the essay", due: now.addingTimeInterval(-1800), category: .school, priority: 1,
+                                endsAt: now.addingTimeInterval(2700))
+        running.startedAt = running.due
+        var ended = SparkTask(title: "Team sync", due: now.addingTimeInterval(-5400), category: .work, endsAt: now.addingTimeInterval(-300))
+        ended.startedAt = ended.due
+        var snoozed = SparkTask(title: "Email professor", due: now.addingTimeInterval(-600), category: .school)
+        snoozed.snoozeCount = 3
+        let rows = VStack(spacing: 4) {
+            ForEach([upcoming, running, ended, snoozed]) { task in
+                TaskRow(task: task, now: now, onStart: { nil }, onDone: {}, onCategory: { _ in },
+                        onPriority: { _ in }, onDelete: {})
+            }
+        }
+        .padding(14)
+        .frame(width: 400)
+        .background(Theme.ink)
+        .environment(\.colorScheme, .dark)
+        let renderer = ImageRenderer(content: rows)
+        renderer.scale = 2
+        if let tiff = renderer.nsImage?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+            try? rep.representation(using: .png, properties: [:])?
+                .write(to: URL(fileURLWithPath: dir).appendingPathComponent("rows.png"))
+        }
     }
 }

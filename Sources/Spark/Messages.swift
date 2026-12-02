@@ -201,7 +201,29 @@ enum Messages {
     }
 
     static func notificationSubtitle(for task: SparkTask) -> String {
-        "\(categoryEmoji[task.category] ?? "") \(task.category.title)"
+        let base = "\(categoryEmoji[task.category] ?? "") \(task.category.title)"
+        if let due = task.due, let end = task.endsAt {
+            return "\(base) · \(DueFormatter.range(from: due, to: end))"
+        }
+        // Honest, not guilt: just the count, and a smaller way in once it's been put off a few times.
+        switch task.snoozeCount {
+        case 0: return base
+        case 1, 2: return "\(base) · snoozed \(task.snoozeCount)×"
+        default: return "\(base) · snoozed \(task.snoozeCount)×. Try just 2 minutes?"
+        }
+    }
+
+    static func blockStartBody(for task: SparkTask) -> String {
+        let end = task.endsAt.map(DueFormatter.time) ?? "the end"
+        return "It's on now, until \(end). It's already running in Spark: just begin."
+    }
+
+    static func blockEndBody(for task: SparkTask) -> String {
+        "Time's up. Done? Check it off. Not quite? Take 30 more minutes."
+    }
+
+    static func welcomeBackBody(for task: SparkTask) -> String {
+        "Welcome back. This one's still waiting. Starting takes one click."
     }
 
     static func startCheer(for category: TaskCategory) -> String {

@@ -129,6 +129,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if let id { _ = self.store.start(id) }
             case NotificationManager.Action.snooze.rawValue:
                 if let id { self.store.snooze(id, for: TimeInterval(self.settings.snoozeMinutes * 60)) }
+            case NotificationManager.Action.done.rawValue:
+                if let id { self.store.complete(id) }
+            case NotificationManager.Action.extend.rawValue:
+                if let id { self.store.extend(id, by: NotificationManager.extendBy) }
+            case let snooze where snooze.hasPrefix(NotificationManager.snoozePrefix):
+                let raw = String(snooze.dropFirst(NotificationManager.snoozePrefix.count))
+                if let id, let choice = SnoozeChoice(rawValue: raw) {
+                    self.store.snooze(id, until: choice.date(from: Date(), shortMinutes: self.settings.snoozeMinutes,
+                                                             morningHour: self.settings.defaultHour))
+                }
             default:
                 self.showPanel()
             }

@@ -219,7 +219,11 @@ struct ContentView: View {
             Image(systemName: "return")
             if let rank = p.priority { PriorityBadge(rank: rank) }
             Text(p.title).lineLimit(1)
-            if let due = p.due {
+            if let due = p.due, let end = p.endsAt {
+                Text("·")
+                Image(systemName: "calendar.badge.clock")
+                Text(DueFormatter.range(from: due, to: end, now: store.now))
+            } else if let due = p.due {
                 Text("·")
                 Image(systemName: "calendar")
                 Text(DueFormatter.string(for: due, now: store.now))
@@ -336,6 +340,9 @@ struct ContentView: View {
                         },
                         onDelete: {
                             withAnimation(spring) { store.delete(task.id) }
+                        },
+                        onSnooze: { date in
+                            withAnimation(spring) { store.snooze(task.id, until: date) }
                         })
                     // Rows cascade in after the panel lands.
                     .offset(y: appeared ? 0 : CGFloat(10 + index * 7))

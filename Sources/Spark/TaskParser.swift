@@ -5,6 +5,8 @@ struct ParsedTask: Equatable {
     var due: Date?
     var category: TaskCategory = .personal
     var priority: Int?
+    /// Set for a time block ("2–4pm"); `due` is then its start.
+    var endsAt: Date?
 }
 
 /// Turns "remember to email Kelly by tomorrow" into ("Email Kelly", tomorrow 9:00).
@@ -43,16 +45,73 @@ enum TaskParser {
         return (Int(ns.substring(with: match.range(at: 1))), ns.replacingCharacters(in: match.range, with: " "))
     }
 
+    /// "2-4pm", "2pm to 4:30pm", "from 9 to 5", "between 1 and 3pm", "14:00–16:00".
+    private static let timeRange = try! NSRegularExpression(
+        pattern: #"(?:\b(from|between|at)\s+)?\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?\s*(?:-|–|—|\bto\b|\buntil\b|\btill\b|\band\b)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?(?![\w:])"#,
+        options: [.caseInsensitive])
+
+    /// Finds a start–end time range. Returns minutes after midnight (the end may pass midnight)
+    /// and the text with the range taken out.
+    static func extractTimeRange(from text: String) -> (start: Int, end: Int, remaining: String)? {
+        let ns = text as NSString
+        for m in timeRange.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            func group(_ i: Int) -> String? {
+                let r = m.range(at: i)
+                return r.location == NSNotFound ? nil : ns.substring(with: r).lowercased()
+            }
+            guard let h1 = group(2).flatMap(Int.init), let h2 = group(5).flatMap(Int.init) else { continue }
+            let m1 = group(3).flatMap(Int.init) ?? 0, m2 = group(6).flatMap(Int.init) ?? 0
+            let ap1 = group(4).map { $0.hasPrefix("p") }, ap2 = group(7).map { $0.hasPrefix("p") }
+            let lead = group(1)
+            // Bare numbers ("chapters 1-2") are only a time with am/pm, minutes, or "from"/"between".
+            guard ap1 != nil || ap2 != nil || group(3) != nil || group(6) != nil
+                    || lead == "from" || lead == "between" else { continue }
+            guard (0...23).contains(h1), (0...23).contains(h2), m1 < 60, m2 < 60 else { continue }
+            if lead == nil, group(0).map({ $0.contains(" and ") }) == true { continue }
+
+            func to24(_ h: Int, pm: Bool) -> Int { h == 12 ? (pm ? 12 : 0) : (pm ? h + 12 : h) }
+            /// No am/pm: 24-hour if it's above 12, otherwise the usual waking hours (8–11 am, 12–7 pm).
+            func guess(_ h: Int) -> Int { h > 12 || h == 0 ? h : (h < 8 ? h + 12 : h) }
+
+            var start: Int, end: Int
+            switch (ap1, ap2) {
+            case let (p1?, p2?):
+                start = to24(h1, pm: p1) * 60 + m1; end = to24(h2, pm: p2) * 60 + m2
+            case let (nil, p2?):
+                end = to24(h2, pm: p2) * 60 + m2
+                start = to24(h1, pm: p2) * 60 + m1
+                if start >= end, h1 <= 12 { start = to24(h1, pm: !p2) * 60 + m1 }     // "11-1pm" → 11am
+            case let (p1?, nil):
+                start = to24(h1, pm: p1) * 60 + m1
+                end = to24(h2, pm: p1) * 60 + m2
+                if end <= start, h2 <= 12 { end = to24(h2, pm: !p1) * 60 + m2 }       // "10am-2" → 2pm
+            case (nil, nil):
+                start = guess(h1) * 60 + m1
+                end = guess(h2) * 60 + m2
+                if end <= start, h2 < 12 { end += 12 * 60 }
+            }
+            if end <= start { end += 24 * 60 }                                        // "10pm-1am"
+            guard end - start <= 16 * 60 else { continue }
+            return (start, end, ns.replacingCharacters(in: m.range, with: " "))
+        }
+        return nil
+    }
+
     static func parse(_ raw: String, now: Date = Date(), calendar: Calendar = .current) -> ParsedTask {
         let (priority, unranked) = extractPriority(from: raw)
         let (taggedCategory, untagged) = CategoryClassifier.extractTag(from: unranked)
-        let text = untagged.trimmingCharacters(in: .whitespacesAndNewlines)
+        let original = untagged.trimmingCharacters(in: .whitespacesAndNewlines)
+        let block = extractTimeRange(from: original)
+        let text = block.map { cleanSpaces($0.remaining) } ?? original
         let ns = text as NSString
         var due: Date?
+        var endsAt: Date?
+        var day: Date?
         var title = text
 
         if let (range, date) = findDate(in: text, now: now, calendar: calendar) {
             let matched = ns.substring(with: range)
+            day = date
             due = hasExplicitTime(matched) ? date : atDefaultHour(date, now: now, calendar: calendar)
 
             var before = ns.substring(to: range.location)
@@ -62,11 +121,30 @@ enum TaskParser {
             title = "\(before) \(after)"
         }
 
+        if let block {
+            // The block's times win; any day named ("tomorrow") picks the date. With no day it's
+            // today, or tomorrow if today's block is already over.
+            let base = calendar.startOfDay(for: day ?? now)
+            var start = base.addingTimeInterval(TimeInterval(block.start * 60))
+            var end = base.addingTimeInterval(TimeInterval(block.end * 60))
+            if day == nil, end <= now {
+                start = calendar.date(byAdding: .day, value: 1, to: start) ?? start
+                end = calendar.date(byAdding: .day, value: 1, to: end) ?? end
+            }
+            due = start
+            endsAt = end
+        }
+
         title = strip(leadingFiller, from: title, repeatedly: false)
         title = cleanup(title)
         if title.isEmpty { title = cleanup(text) }
         let category = taggedCategory ?? CategoryClassifier.classify(text)
-        return ParsedTask(title: title, due: due, category: category, priority: priority)
+        return ParsedTask(title: title, due: due, category: category, priority: priority, endsAt: endsAt)
+    }
+
+    private static func cleanSpaces(_ s: String) -> String {
+        s.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
     }
 
     /// NSDataDetector first, then a few common phrases it doesn't understand.

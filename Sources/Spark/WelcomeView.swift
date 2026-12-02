@@ -157,7 +157,7 @@ private struct HowToPage: View {
                      "Click the brain at the top of your screen, or press **⌥ Space** from anywhere. The number beside it is how many tasks are unfinished.")
                 step(icon: AnyView(Image(systemName: "text.cursor")),
                      "Type it the way you’d say it",
-                     "*“email professor tomorrow 3pm #school #1”*. Spark finds the time, the category (**#tag**) and the rank (**#1** most important to **#5** least).")
+                     "*“email professor tomorrow 3pm #school #1”*. Spark finds the time, the category (**#tag**) and the rank (**#1** most important to **#5** least). Give it a range like **2-4pm** and it runs by itself.")
                 step(icon: AnyView(Image(systemName: "sparkle")),
                      "Press Start",
                      "Starting is what gets rewarded: a spark, a sound and a click. Some sparks are bigger than others. Keep going for two minutes and it ignites 🔥.")
@@ -166,7 +166,7 @@ private struct HowToPage: View {
                      "It flies into your brain meter. Click the brain at the top of Spark to watch your network grow.")
                 step(icon: AnyView(Image(systemName: "bell.badge")),
                      "Get nudged until you begin",
-                     "At the due time Spark reminds you, then again every 30 minutes until you start. You can Start or Snooze right from the notification.")
+                     "At the due time Spark reminds you, then every 30 minutes until you start. It waits out your meetings and holds off while you're away.")
             }
             Spacer(minLength: 0)
         }

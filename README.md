@@ -59,10 +59,15 @@ It downloads the latest Spark, puts it in Applications and opens it. You can [re
 | **Add a task** | Type it and press **Return**: *"finish essay by friday 5pm"*, *"call mom tonight"*, *"gym tomorrow #health"* |
 | **Close** | Press **Esc** or click anywhere else |
 | **Rank it** | Add **#1** (most important) to **#5** (least): *"finish essay #1 #school"*. Ranked tasks sort to the top of their tag. Right-click a task → Priority to change it |
+| **Block out time** | Give it a range: *"gym 5-6pm"*, *"study tomorrow 2pm to 4pm"*. It starts running by itself at the start time and shows the time left; check it off when you're done |
 | **Start a task** | Click **Start** 🎉 (this stops its reminders) |
+| **Snooze honestly** | From a notification or right-click → Snooze, pick a real time: *after lunch*, *this evening*, *tomorrow morning*. Spark shows how many times it's been snoozed |
 | **Finish a task** | Click the circle next to it |
 | **See everything** | Click **⤢** for the big board, sorted by category |
 | **Settings** | Click **⚙** to pick a theme and change reminders, sound, haptics and more |
+| **Bring in Apple Reminders** | ⚙ → General → Apple Reminders → **Import**. Your open reminders are copied in (Reminders itself isn't changed) |
+
+**Nudges that land at the right moment.** Spark holds a reminder while you're in a calendar meeting and sends it when the meeting ends. If you step away from your Mac, it waits and gives you one nudge when you're back. Both can be turned off in ⚙ → Reminders.
 
 ### Why it feels good
 
