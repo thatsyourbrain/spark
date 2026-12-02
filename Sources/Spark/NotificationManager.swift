@@ -21,6 +21,9 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
 
     /// (actionIdentifier, taskID). Default taps arrive with UNNotificationDefaultActionIdentifier.
     var onResponse: ((String, UUID?) -> Void)?
+    /// The Sunday-evening recap (date, title, body), rebuilt whenever the queue is.
+    var recapProvider: (() -> (date: Date, title: String, body: String)?)?
+    static let recapID = "spark-weekly-recap"
 
     func configure() {
         center.delegate = self
@@ -68,7 +71,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
         upcoming.sort { $0.date < $1.date }
         center.removeAllPendingNotificationRequests()
 
-        for item in upcoming.prefix(maxPending) {
+        scheduleRecap()
+        for item in upcoming.prefix(maxPending - 1) {
             let content = UNMutableNotificationContent()
             content.title = item.task.title
             content.subtitle = Messages.notificationSubtitle(for: item.task)
@@ -87,6 +91,19 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate {
             center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger)) { error in
                 if let error { NSLog("Spark: failed to schedule reminder: \(error)") }
             }
+        }
+    }
+
+    private func scheduleRecap() {
+        guard let recap = recapProvider?() else { return }
+        let content = UNMutableNotificationContent()
+        content.title = recap.title
+        content.body = recap.body
+        content.sound = .default
+        let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: recap.date)
+        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+        center.add(UNNotificationRequest(identifier: Self.recapID, content: content, trigger: trigger)) { error in
+            if let error { NSLog("Spark: failed to schedule recap: \(error)") }
         }
     }
 

@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Combine
 import ServiceManagement
 
@@ -16,7 +16,6 @@ final class AppSettings: ObservableObject {
 
     // Sound
     @Published var soundEnabled: Bool { didSet { save() } }
-    @Published var soundName: String { didSet { save() } }
     @Published var volume: Double { didSet { save() } }
 
     // Appearance
@@ -25,6 +24,16 @@ final class AppSettings: ObservableObject {
     // Feel
     @Published var hapticsEnabled: Bool { didSet { save() } }
     @Published var playfulMotion: Bool { didSet { save() } }
+    /// Follows the Mac's Reduce Motion setting until the user flips it in Spark.
+    @Published private(set) var reduceMotion: Bool
+
+    func setReduceMotion(_ on: Bool) {
+        defaults.set(on, forKey: "reduceMotion")
+        reduceMotion = on
+    }
+
+    private static var systemReduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    private var systemObserver: NSObjectProtocol?
 
     // General
     /// Backed by macOS's login items rather than UserDefaults.
@@ -50,7 +59,6 @@ final class AppSettings: ObservableObject {
 
     static let repeatOptions = [15, 30, 45, 60, 120]
     static let snoozeOptions = [15, 30, 60, 120, 240]
-    static let sounds = ["Glass", "Hero", "Ping", "Pop", "Purr", "Submarine", "Tink", "Funk", "Bottle", "Blow", "Morse"]
 
     private let defaults = UserDefaults.standard
 
@@ -63,14 +71,24 @@ final class AppSettings: ObservableObject {
         snoozeMinutes = value("snoozeMinutes", 60)
         defaultHour = value("defaultHour", 9)
         soundEnabled = value("soundEnabled", true)
-        soundName = value("soundName", "Glass")
         volume = value("volume", 0.6)
         hapticsEnabled = value("hapticsEnabled", true)
         playfulMotion = value("playfulMotion", true)
+        reduceMotion = value("reduceMotion", Self.systemReduceMotion)
         // The original coral theme was retired; anyone on it moves to the new default.
         let storedTheme: String = value("themeID", ThemePalette.standard.id)
         themeID = ThemePalette.all.contains { $0.id == storedTheme } ? storedTheme : ThemePalette.standard.id
         apply()
+        systemObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                let settings = AppSettings.shared
+                if settings.defaults.object(forKey: "reduceMotion") == nil {
+                    settings.reduceMotion = Self.systemReduceMotion
+                }
+            }
+        }
     }
 
     /// Spark used to be `com.local.spark`; carry its preferences over once (but not the
@@ -92,7 +110,6 @@ final class AppSettings: ObservableObject {
         defaults.set(snoozeMinutes, forKey: "snoozeMinutes")
         defaults.set(defaultHour, forKey: "defaultHour")
         defaults.set(soundEnabled, forKey: "soundEnabled")
-        defaults.set(soundName, forKey: "soundName")
         defaults.set(volume, forKey: "volume")
         defaults.set(hapticsEnabled, forKey: "hapticsEnabled")
         defaults.set(playfulMotion, forKey: "playfulMotion")
@@ -103,9 +120,8 @@ final class AppSettings: ObservableObject {
     private func apply() {
         TaskParser.defaultHour = defaultHour
         Haptics.enabled = hapticsEnabled
-        RewardEffects.soundEnabled = soundEnabled
-        RewardEffects.startSoundName = soundName
-        RewardEffects.startSoundVolume = Float(volume)
+        RewardSounds.enabled = soundEnabled
+        RewardSounds.volume = Float(volume)
     }
 
     static func durationLabel(_ minutes: Int) -> String {

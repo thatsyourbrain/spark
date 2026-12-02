@@ -4,6 +4,8 @@ import Foundation
 struct JSONStorage<Value: Codable> {
     let url: URL
 
+    init(url: URL) { self.url = url }
+
     init(filename: String, folder: String = "Spark") {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let dir = support.appendingPathComponent(folder, isDirectory: true)

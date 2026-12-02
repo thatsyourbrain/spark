@@ -77,9 +77,27 @@ struct StartStats: Codable, Equatable {
 
 /// Everything persisted to disk.
 struct SparkData: Codable {
-    var version = 1
+    var version = 2
     var tasks: [SparkTask] = []
     var stats = StartStats()
+    var rewards = RewardState()
+
+    init(tasks: [SparkTask] = [], stats: StartStats = StartStats(), rewards: RewardState = RewardState()) {
+        self.tasks = tasks
+        self.stats = stats
+        self.rewards = rewards
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = (try? c.decodeIfPresent(Int.self, forKey: .version)) ?? 1
+        tasks = try c.decodeIfPresent([SparkTask].self, forKey: .tasks) ?? []
+        stats = (try? c.decodeIfPresent(StartStats.self, forKey: .stats)) ?? StartStats()
+        // Files from before the reward system get their history rebuilt from the tasks.
+        rewards = (try? c.decodeIfPresent(RewardState.self, forKey: .rewards))
+            ?? RewardState.migrated(tasks: tasks, stats: stats)
+        version = 2
+    }
 }
 
 enum DueFormatter {

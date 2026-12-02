@@ -57,15 +57,68 @@ enum Haptics {
     /// One firm, decisive click.
     static let done: Rhythm = [Click(strength: .strong, at: 0)]
 
+    /// Surge: a harder, longer spin.
+    static let surge: Rhythm = [
+        Click(strength: .strong, at: 0.00),
+        Click(strength: .strong, at: 0.05),
+        Click(strength: .strong, at: 0.10),
+        Click(strength: .medium, at: 0.16),
+        Click(strength: .medium, at: 0.23),
+        Click(strength: .light, at: 0.31),
+        Click(strength: .light, at: 0.40),
+        Click(strength: .faint, at: 0.51),
+        Click(strength: .faint, at: 0.64),
+        Click(strength: .faint, at: 0.80),
+    ]
+
+    /// Rare: a double knock, a beat, then a long golden spin-down.
+    static let rare: Rhythm = [
+        Click(strength: .strong, at: 0.00),
+        Click(strength: .strong, at: 0.07),
+        Click(strength: .strong, at: 0.22),
+        Click(strength: .strong, at: 0.27),
+        Click(strength: .medium, at: 0.33),
+        Click(strength: .medium, at: 0.40),
+        Click(strength: .light, at: 0.48),
+        Click(strength: .light, at: 0.57),
+        Click(strength: .faint, at: 0.68),
+        Click(strength: .faint, at: 0.81),
+        Click(strength: .faint, at: 0.96),
+    ]
+
+    /// Ignited: a small two-beat nudge.
+    static let ignited: Rhythm = [Click(strength: .medium, at: 0), Click(strength: .light, at: 0.09)]
+
+    static func start(for tier: RewardTier) -> Rhythm {
+        switch tier {
+        case .normal: start
+        case .surge: surge
+        case .rare: rare
+        }
+    }
+
+    /// How many rhythms have played (read by the self-test).
+    private(set) static var playCount = 0
+
     static func play(_ rhythm: Rhythm) {
-        guard enabled else { return }
+        guard enabled, let first = rhythm.first else { return }
+        playCount += 1
         for click in rhythm {
-            if click.at == 0 {
+            if click.at <= first.at {
                 fire(click.strength)
             } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + click.at) { fire(click.strength) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + click.at - first.at) { fire(click.strength) }
             }
         }
+    }
+
+    /// Whether the Force Touch actuator could be opened (otherwise the public fallback is used).
+    static var actuatorAvailable: Bool { Actuator.shared != nil }
+
+    /// Fires one click and reports whether the strength-controlled actuator accepted it.
+    @discardableResult
+    static func test(_ strength: Strength) -> Bool {
+        Actuator.shared?.actuate(strength.actuationID) == true
     }
 
     private static func fire(_ strength: Strength) {
@@ -126,70 +179,142 @@ private final class Actuator {
     }
 }
 
+/// How a press should feel.
+struct PressFeedback {
+    enum PhysicalPress {
+        /// A physical trackpad click already gives a click: play nothing extra.
+        case skip
+        /// The physical click stands in for the first beat; play the rest of the rhythm.
+        case dropFirst
+    }
+
+    var rhythm: Haptics.Rhythm
+    var onPhysicalPress: PhysicalPress = .skip
+}
+
+/// The parts of an event Spark reads. Only fields that are valid for the event's type are
+/// touched: asking a click for `stage` (a pressure-only field) throws and drops the click.
+struct PressEventInfo {
+    var type: NSEvent.EventType
+    var timestamp: TimeInterval
+    var windowNumber = 0
+    var location = CGPoint.zero
+    var stage = 0
+
+    init(type: NSEvent.EventType, timestamp: TimeInterval, windowNumber: Int = 0,
+         location: CGPoint = .zero, stage: Int = 0) {
+        self.type = type
+        self.timestamp = timestamp
+        self.windowNumber = windowNumber
+        self.location = location
+        self.stage = stage
+    }
+
+    init(_ event: NSEvent) {
+        type = event.type
+        timestamp = event.timestamp
+        switch event.type {
+        case .leftMouseDown, .leftMouseUp:
+            windowNumber = event.windowNumber
+            location = event.locationInWindow
+        case .pressure:
+            stage = event.stage
+        default:
+            break
+        }
+    }
+}
+
 /// Runs a control's action the instant the mouse goes down on it, outside SwiftUI's button
-/// tracking. A firm trackpad press otherwise puts the button into a tracking loop that freezes
+/// tracking. A firm trackpad press otherwise puts a button into a tracking loop that freezes
 /// animations until release (or even the next click). The press is consumed, so nothing tracks it.
 ///
-/// Also plays a haptic, but only for tap-to-click: a physical press already gives the trackpad's
-/// own click, and adding another feels like a double click. Physical presses come with pressure
-/// events and taps don't, so the haptic waits a moment and plays only if no pressure was seen.
+/// A press only counts if the cursor is over the control (hover) *and* the click lands inside the
+/// control's current frame in the same window, so a stale hover can never fire the wrong thing.
+/// Anything that doesn't match passes straight through to SwiftUI, whose Button runs the same action.
+///
+/// Haptics: a physical press already makes the trackpad click, and adding another feels like a
+/// double click. Physical presses come with pressure events and taps don't, so the haptic waits a
+/// moment and adapts if pressure was seen.
 @MainActor
 final class PressActions {
     static let shared = PressActions()
 
-    private struct Target {
-        let id: UUID
-        let rhythm: Haptics.Rhythm?
-        let action: () -> Void
+    struct Target {
+        var frame: CGRect = .null
+        weak var window: NSWindow?
+        var enabled = false
+        var action: (() -> PressFeedback?)?
     }
 
-    private var target: Target?
+    private(set) var targets: [String: Target] = [:]
+    private(set) var hovered: String?
     private var monitor: Any?
     private var lastPressure: TimeInterval = 0
     /// True between a consumed mouse-down and its mouse-up.
     private var consuming = false
     private let decisionDelay: TimeInterval = 0.03
 
-    func arm(id: UUID, rhythm: Haptics.Rhythm?, action: @escaping () -> Void) {
-        target = Target(id: id, rhythm: rhythm, action: action)
+    // MARK: Registration (driven by the `pressAction` modifier)
+
+    func update(_ key: String, enabled: Bool, action: @escaping () -> PressFeedback?) {
+        targets[key, default: Target()].enabled = enabled
+        targets[key, default: Target()].action = action
         installMonitor()
     }
 
-    func disarm(id: UUID) {
-        if target?.id == id { target = nil }
+    func setFrame(_ key: String, _ frame: CGRect) { targets[key, default: Target()].frame = frame }
+    func setWindow(_ key: String, _ window: NSWindow?) { targets[key, default: Target()].window = window }
+
+    func hover(_ key: String, inside: Bool) {
+        if inside { hovered = key } else if hovered == key { hovered = nil }
     }
+
+    func remove(_ key: String) {
+        targets[key] = nil
+        if hovered == key { hovered = nil }
+    }
+
+    // MARK: Event handling
 
     private func installMonitor() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .pressure]) { event in
-            let type = event.type, time = event.timestamp
-            // `stage` only exists on pressure events; reading it on a click throws and drops the click.
-            let stage = type == .pressure ? event.stage : 0
-            let consume = MainActor.assumeIsolated {
-                PressActions.shared.shouldConsume(type: type, stage: stage, timestamp: time)
-            }
+            let info = PressEventInfo(event)
+            let consume = MainActor.assumeIsolated { PressActions.shared.shouldConsume(info) }
             return consume ? nil : event
         }
     }
 
     /// Returns true if the event belongs to a press Spark handled itself.
-    private func shouldConsume(type: NSEvent.EventType, stage: Int, timestamp: TimeInterval) -> Bool {
-        switch type {
+    func shouldConsume(_ event: PressEventInfo) -> Bool {
+        switch event.type {
         case .pressure:
-            if stage >= 1 { lastPressure = timestamp }
+            if event.stage >= 1 { lastPressure = event.timestamp }
             return consuming                        // no force-click side effects on our press
         case .leftMouseUp:
             defer { consuming = false }
             return consuming
         case .leftMouseDown:
-            guard let target else { return false }
-            self.target = nil                       // one press, one action
+            guard let key = hovered, let target = targets[key], target.enabled, let action = target.action,
+                  let window = target.window, window.windowNumber == event.windowNumber,
+                  let content = window.contentView
+            else { return false }
+            // SwiftUI's global frames are in the hosting view's (flipped) coordinates.
+            let point = content.convert(event.location, from: nil)
+            guard target.frame.insetBy(dx: -4, dy: -4).contains(point) else { return false }
+
+            hovered = nil                           // one press, one action
             consuming = true
-            target.action()
-            if let rhythm = target.rhythm {
+            let pressedAt = event.timestamp
+            if let feedback = action() {
                 DispatchQueue.main.asyncAfter(deadline: .now() + decisionDelay) {
-                    let physicalPress = abs(self.lastPressure - timestamp) < 0.15
-                    if !physicalPress { Haptics.play(rhythm) }
+                    let physical = abs(self.lastPressure - pressedAt) < 0.15
+                    switch (physical, feedback.onPhysicalPress) {
+                    case (false, _): Haptics.play(feedback.rhythm)
+                    case (true, .dropFirst): Haptics.play(Array(feedback.rhythm.dropFirst()))
+                    case (true, .skip): break
+                    }
                 }
             }
             return true
@@ -199,17 +324,59 @@ final class PressActions {
     }
 }
 
-extension View {
-    /// Runs `action` (and `rhythm`, for taps) the instant the mouse goes down on this view.
-    func pressAction(id: UUID, rhythm: Haptics.Rhythm? = nil, enabled: Bool = true,
-                     perform action: @escaping () -> Void) -> some View {
-        onHover { inside in
-            if inside && enabled {
-                PressActions.shared.arm(id: id, rhythm: rhythm, action: action)
-            } else {
-                PressActions.shared.disarm(id: id)
-            }
+/// Reports the NSWindow a SwiftUI view lives in.
+private struct WindowReader: NSViewRepresentable {
+    let onWindow: (NSWindow?) -> Void
+
+    final class View: NSView {
+        var onWindow: ((NSWindow?) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onWindow?(window)
         }
-        .onDisappear { PressActions.shared.disarm(id: id) }
+    }
+
+    func makeNSView(context: Context) -> View {
+        let view = View()
+        view.onWindow = onWindow
+        return view
+    }
+
+    func updateNSView(_ view: View, context: Context) {
+        view.onWindow = onWindow
+        if let window = view.window { onWindow(window) }
+    }
+}
+
+private struct PressActionModifier: ViewModifier {
+    let key: String
+    let enabled: Bool
+    let action: () -> PressFeedback?
+
+    func body(content: Content) -> some View {
+        content
+            .background(WindowReader { window in
+                MainActor.assumeIsolated { PressActions.shared.setWindow(key, window) }
+            })
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                PressActions.shared.setFrame(key, frame)
+            }
+            .onHover { inside in
+                PressActions.shared.update(key, enabled: enabled, action: action)
+                PressActions.shared.hover(key, inside: inside)
+            }
+            .onChange(of: enabled, initial: true) {
+                PressActions.shared.update(key, enabled: enabled, action: action)
+            }
+            .onDisappear { PressActions.shared.remove(key) }
+    }
+}
+
+extension View {
+    /// Runs `action` the instant the mouse goes down on this view; its feedback becomes the haptic.
+    /// Keep a Button underneath for keyboard and accessibility: it runs if this doesn't.
+    func pressAction(_ key: String, enabled: Bool = true,
+                     perform action: @escaping () -> PressFeedback?) -> some View {
+        modifier(PressActionModifier(key: key, enabled: enabled, action: action))
     }
 }

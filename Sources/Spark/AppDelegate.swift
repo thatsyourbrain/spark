@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         settings.enableLaunchAtLoginOnFirstInstall()
         MainMenu.install(settingsTarget: self, settingsAction: #selector(openSettingsFromMenu(_:)))
         wireStore()
+        RewardSounds.preload()
 
 
         // First launch ever: show the board so a new user immediately sees what Spark is.
@@ -108,15 +109,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notifications.configure()
         store.onTasksChanged = { [weak self] tasks in self?.notifications.reschedule(tasks) }
         store.onRemindersCleared = { [weak self] id in self?.notifications.clearDelivered(for: id) }
-        store.onStarted = { _ in
-            RewardEffects.playStartSound()
-            Haptics.play(Haptics.start)
+        // Sounds play the instant the store records the event. Haptics come from the press itself
+        // (see PressActions), so they can adapt to physical trackpad clicks.
+        store.onStarted = { _, reward in RewardSounds.playStart(reward) }
+        store.onFinished = { _ in RewardSounds.play(.done) }
+        store.onIgnited = { _ in
+            RewardSounds.play(.ignited)
+            Haptics.play(Haptics.ignited)
         }
+        notifications.recapProvider = { [weak self] in self?.store.recap() }
         notifications.onResponse = { [weak self] action, id in
             guard let self else { return }
             switch action {
             case NotificationManager.Action.start.rawValue:
-                if let id { self.store.start(id) }
+                if let id { _ = self.store.start(id) }
             case NotificationManager.Action.snooze.rawValue:
                 if let id { self.store.snooze(id, for: TimeInterval(self.settings.snoozeMinutes * 60)) }
             default:

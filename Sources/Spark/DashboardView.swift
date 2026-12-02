@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor
 final class DashboardState: ObservableObject {
     @Published var showSettings = false
+    @Published var showNetwork = false
     @Published var focusToken = 0
 }
 
@@ -20,6 +21,7 @@ struct DashboardView: View {
     @State private var toast: String?
     @State private var toastToken = 0
     @State private var appeared = false
+    @State private var fx = FXCenter()
     @FocusState private var fieldFocused: Bool
 
     private let spring = Animation.spring(response: 0.45, dampingFraction: 0.8)
@@ -53,7 +55,7 @@ struct DashboardView: View {
             .id(settings.themeID)   // redraw the board in the new colors
 
             // Discoverability: where Spark lives when this window is closed.
-            if toast == nil && !state.showSettings {
+            if toast == nil && !state.showSettings && !state.showNetwork {
                 VStack {
                     Spacer()
                     HStack(spacing: 6) {
@@ -84,6 +86,15 @@ struct DashboardView: View {
                 .id(toast)
             }
 
+            if state.showNetwork {
+                Color.black.opacity(0.45)
+                    .ignoresSafeArea()
+                    .onTapGesture { withAnimation(spring) { state.showNetwork = false } }
+                    .transition(.opacity)
+                networkSheet
+                    .transition(.scale(scale: 0.92).combined(with: .opacity))
+            }
+
             if state.showSettings {
                 Color.black.opacity(0.45)
                     .ignoresSafeArea()
@@ -105,9 +116,14 @@ struct DashboardView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .coordinateSpace(.named(FXCenter.space))
+        .overlay { FXLayer(fx: fx).ignoresSafeArea() }
+        .environment(fx)
         .preferredColorScheme(.dark)
         .tint(Theme.primary)
         .animation(spring, value: state.showSettings)
+        .animation(spring, value: state.showNetwork)
+        .onChange(of: store.ignitionToken) { showToast(Messages.pick(Messages.ignitedCheers, key: "ignited")) }
         .animation(.spring(response: 0.4, dampingFraction: 0.72), value: toast)
         .onReceive(state.$focusToken) { _ in
             placeholder = Messages.pick(Messages.placeholders, key: "placeholder")
@@ -117,6 +133,29 @@ struct DashboardView: View {
             withAnimation(.spring(response: 0.7, dampingFraction: 0.75).delay(0.1)) { appeared = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { fieldFocused = true }
         }
+    }
+
+    private var networkSheet: some View {
+        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+        return VStack(alignment: .trailing, spacing: 0) {
+            Button {
+                withAnimation(spring) { state.showNetwork = false }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .frame(width: 30, height: 30)
+                    .glassEffect(.regular.interactive(), in: .circle)
+            }
+            .buttonStyle(.plain)
+            .jelly(Circle(), .pill)
+            .keyboardShortcut(.cancelAction)
+            NetworkCard(store: store, large: true)
+        }
+        .padding(28)
+        .frame(width: 640)
+        .background { CinematicBackdrop().opacity(0.7).clipShape(shape) }
+        .glassEffect(.regular.tint(Theme.ink.opacity(0.3)), in: shape)
+        .shadow(color: .black.opacity(0.6), radius: 40, y: 20)
     }
 
     // MARK: Top bar
@@ -148,7 +187,19 @@ struct DashboardView: View {
                 HStack(spacing: 10) {
                     stat("flame.fill", Theme.primary, "\(store.streak)", "day streak")
                         .pop(on: store.stats.totalStarts)
-                    stat("bolt.fill", Theme.accent, "\(store.stats.totalStarts)", "starts")
+                    stat("bolt.fill", Theme.accent, "\(store.sparksToday)", "sparks today")
+                    Button {
+                        state.showNetwork = true
+                    } label: {
+                        BrainMeter(finished: store.finishedToday, size: 16)
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .padding(.horizontal, 14)
+                            .frame(height: 40)
+                            .glassEffect(.regular.interactive(), in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .jelly(Capsule(), .pill)
+                    .help("Brain meter: \(store.finishedToday) of \(RewardEngine.config.meterGoal) finished today. Click to see your network.")
                     Button {
                         state.showSettings = true
                     } label: {
@@ -255,8 +306,9 @@ struct DashboardView: View {
                 ForEach(Array(columns.enumerated()), id: \.element.0) { index, column in
                     CategoryColumn(category: column.0, tasks: column.1, now: store.now,
                                    onStart: { task in
-                                       store.start(task.id)
-                                       showToast(Messages.startCheer(for: task.category))
+                                       let reward = store.start(task.id)
+                                       if let reward { showToast(Messages.startFlash(reward, for: task)) }
+                                       return reward
                                    },
                                    onDone: { task in
                                        withAnimation(spring) { store.complete(task.id) }
@@ -312,7 +364,7 @@ struct CategoryColumn: View {
     let category: TaskCategory
     let tasks: [SparkTask]
     let now: Date
-    let onStart: (SparkTask) -> Void
+    let onStart: (SparkTask) -> StartReward?
     let onDone: (SparkTask) -> Void
     let onCategory: (SparkTask, TaskCategory) -> Void
     let onDelete: (SparkTask) -> Void

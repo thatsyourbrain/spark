@@ -14,6 +14,8 @@ struct ContentView: View {
     @Namespace private var glass
     @State private var appeared = false
     @State private var fieldBounce = false
+    @State private var fx = FXCenter()
+    @State private var showNetwork = false
 
     // Rotating copy, re-rolled each time the panel opens.
     @State private var placeholder = Messages.placeholders[0]
@@ -56,15 +58,23 @@ struct ContentView: View {
                 previewLine(preview)
                     .transition(.blurReplace.combined(with: .opacity))
             }
-            if activeCategories.count > 1 {
-                filterBar
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+            if showNetwork {
+                NetworkCard(store: store)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+            } else {
+                if activeCategories.count > 1 {
+                    filterBar
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+                taskList
             }
-            taskList
             footer
         }
         .padding(16)
         .frame(width: 360)
+        .coordinateSpace(.named(FXCenter.space))
+        .overlay { FXLayer(fx: fx) }
+        .environment(fx)
         .cursorLight()
         .tint(Theme.primary)
         // Animate only when the preview line or its date appears/disappears — not on every keystroke.
@@ -73,13 +83,15 @@ struct ContentView: View {
         .animation(spring, value: preview?.category)
         .animation(spring, value: activeCategories)
         .animation(spring, value: filter)
+        .animation(spring, value: showNetwork)
+        .onChange(of: store.ignitionToken) { showFlash(Messages.pick(Messages.ignitedCheers, key: "ignited")) }
         .onChange(of: activeCategories) {
             if let filter, !activeCategories.contains(filter) { self.filter = nil }
         }
         .onReceive(focus.$token) { _ in
             var reset = Transaction()
             reset.disablesAnimations = true
-            withTransaction(reset) { appeared = false }
+            withTransaction(reset) { appeared = false; showNetwork = false }
             DispatchQueue.main.async {
                 withAnimation(.spring(response: 0.55, dampingFraction: 0.6)) { appeared = true }
             }
@@ -126,11 +138,29 @@ struct ContentView: View {
                     statPill(symbol: "flame.fill", tint: Theme.primary, value: store.streak,
                              help: "Day streak: consecutive days you started something")
                         .pop(on: store.stats.totalStarts)
-                    statPill(symbol: "bolt.fill", tint: Theme.accent, value: store.stats.totalStarts,
-                             help: "Total starts")
+                    statPill(symbol: "bolt.fill", tint: Theme.accent, value: store.sparksToday,
+                             help: "Sparks today: tasks you started today")
+                    brainMeterButton
                 }
             }
         }
+    }
+
+    /// Fills as you finish tasks today; click it to see your network.
+    private var brainMeterButton: some View {
+        Button {
+            showNetwork.toggle()
+        } label: {
+            BrainMeter(finished: store.finishedToday)
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .glassEffect(showNetwork ? .regular.tint(Theme.gold.opacity(0.3)).interactive() : .regular.interactive(),
+                             in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .jelly(Capsule(), .pill)
+        .help("Brain meter: \(store.finishedToday) of \(RewardEngine.config.meterGoal) finished today. Click to see your network.")
     }
 
     private var subtitle: String {
@@ -289,8 +319,9 @@ struct ContentView: View {
             ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
                 TaskRow(task: task, now: store.now,
                         onStart: {
-                            store.start(task.id)
-                            showFlash(Messages.startCheer(for: task.category))
+                            let reward = store.start(task.id)
+                            if let reward { showFlash(Messages.startFlash(reward, for: task)) }
+                            return reward
                         },
                         onDone: {
                             withAnimation(spring) { store.complete(task.id) }

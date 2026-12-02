@@ -214,4 +214,41 @@ enum Messages {
         let hours = Double(minutes) / 60
         return hours < 1.5 ? "an hour" : "\(Int(hours.rounded())) hours"
     }
+
+    // MARK: Reward tiers
+
+    static let surgeCheers = [
+        "Surge! ⚡︎ That one hit different.",
+        "Surge! Your brain liked that one.",
+        "⚡︎ Surge. Momentum unlocked.",
+        "Big spark! Keep riding it.",
+    ]
+
+    static let avoidedCheers = [
+        "The one you were dodging. Huge. ⚡︎",
+        "You started the hard one. That's the whole game.",
+        "Dodged no more. Massive spark. ⚡︎",
+        "That one's been waiting. Not anymore.",
+    ]
+
+    static let ignitedCheers = [
+        "🔥 Ignited. Two minutes in, you're rolling.",
+        "🔥 Ignited. The hardest part is behind you.",
+        "🔥 Ignited. Keep the fire going.",
+        "🔥 Ignited. Look at you, actually doing it.",
+    ]
+
+    /// The cheer for a Start, matched to how big the reward was.
+    static func startFlash(_ reward: StartReward, for task: SparkTask) -> String {
+        switch reward.tier {
+        case .rare:
+            return "✦ Rare spark! That's \(reward.rareCount) collected."
+        case .surge where reward.avoided:
+            return pick(avoidedCheers, key: "avoided")
+        case .surge:
+            return pick(surgeCheers, key: "surge")
+        case .normal:
+            return startCheer(for: task.category)
+        }
+    }
 }

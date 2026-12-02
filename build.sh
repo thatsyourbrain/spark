@@ -16,6 +16,7 @@ package_app() {   # $1 = path to the Spark binary
     cp "$1" "$APP/Contents/MacOS/Spark"
     cp Resources/Info.plist "$APP/Contents/Info.plist"
     cp Resources/AppIcon.icns Resources/Logo.png "$APP/Contents/Resources/"
+    cp -R Resources/Sounds "$APP/Contents/Resources/Sounds"
     printf "APPL????" > "$APP/Contents/PkgInfo"
     # An ad-hoc signature gives the bundle a stable identity (needed for notifications).
     codesign --force --deep --sign - "$APP"

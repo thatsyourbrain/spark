@@ -44,7 +44,7 @@ struct Jelly<S: Shape>: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        if settings.playfulMotion { jelly(content) } else { content }
+        if settings.playfulMotion && !settings.reduceMotion { jelly(content) } else { content }
     }
 
     private func jelly(_ content: Content) -> some View {

@@ -3,14 +3,17 @@ import SwiftUI
 struct TaskRow: View {
     let task: SparkTask
     let now: Date
-    let onStart: () -> Void
+    /// Starts the task and returns its reward (nil if nothing happened).
+    let onStart: () -> StartReward?
     let onDone: () -> Void
     let onCategory: (TaskCategory) -> Void
     let onDelete: () -> Void
 
-    @State private var burst = 0
     @State private var hovering = false
     @State private var checking = false
+    @State private var fire: FireEvent?
+    @State private var rowFrame: CGRect = .null
+    @Environment(FXCenter.self) private var fx: FXCenter?
 
     private var overdue: Bool { task.isOverdue(at: now) }
     private var tint: Color { task.category.color }
@@ -37,6 +40,8 @@ struct TaskRow: View {
                 .fill(Color.primary.opacity(hovering ? 0.06 : 0))
         )
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay { NeuronFire(event: fire, tint: tint) }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(FXCenter.space)) } action: { rowFrame = $0 }
         .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hovering = h } }
         .jelly(RoundedRectangle(cornerRadius: 12, style: .continuous), .row)
         .contextMenu { menuItems }
@@ -64,7 +69,10 @@ struct TaskRow: View {
         .buttonStyle(SoftPressStyle())
         // Mouse clicks complete on press, handled below SwiftUI so a firm press never freezes it.
         // (The Button itself remains for keyboard and accessibility.)
-        .pressAction(id: task.id, rhythm: Haptics.done, enabled: !checking, perform: complete)
+        .pressAction("done-\(task.id)", enabled: !checking) {
+            complete()
+            return PressFeedback(rhythm: Haptics.done, onPhysicalPress: .skip)
+        }
         .jelly(Circle(), JellyStyle(magnet: 2, hoverScale: 1.15, tilt: true))
         .help("Mark as done")
     }
@@ -76,8 +84,18 @@ struct TaskRow: View {
         withAnimation(.spring(response: 0.22, dampingFraction: 0.62), completionCriteria: .logicallyComplete) {
             checking = true
         } completion: {
+            fx?.dissolve(rowFrame, color: tint)
             onDone()
         }
+    }
+
+    /// Starts the task; the reward decides the effect and the haptic.
+    private func start() -> PressFeedback? {
+        guard !task.isStarted, let reward = onStart() else { return nil }
+        fire = FireEvent(tier: reward.tier, token: (fire?.token ?? 0) + 1)
+        if reward.tier == .rare { fx?.flare(at: rowFrame) }
+        // A physical click stands in for the first beat of the spin.
+        return PressFeedback(rhythm: Haptics.start(for: reward.tier), onPhysicalPress: .dropFirst)
     }
 
     private var subtitle: some View {
@@ -115,19 +133,14 @@ struct TaskRow: View {
 
     @ViewBuilder
     private var startButton: some View {
-        if task.isStarted {
-            Image(systemName: "figure.run")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.accent)
+        if let startedAt = task.startedAt {
+            IgnitionRing(startedAt: startedAt, tint: tint)
                 .frame(width: 28, height: 28)
-                .glassEffect(.regular.tint(Theme.accent.opacity(0.22)).interactive(), in: .circle)
-                .jelly(Circle(), .pill)
                 .transition(.scale.combined(with: .opacity))
-                .help("Started. Nice.")
         } else {
+            // Mouse presses start on press-down (see `pressAction`); the Button covers keyboard and accessibility.
             Button {
-                burst += 1
-                onStart()
+                _ = start()
             } label: {
                 Text("Start")
                     .font(.system(size: 12, weight: .semibold))
@@ -137,8 +150,8 @@ struct TaskRow: View {
             .tint(Theme.primary)
             .shadow(color: Theme.primary.opacity(0.35), radius: 8, y: 2)
             .controlSize(.small)
+            .pressAction("start-\(task.id)", enabled: !task.isStarted) { start() }
             .jelly(Capsule())
-            .overlay(BurstView(trigger: burst))
             .transition(.scale.combined(with: .opacity))
             .help("Start now. That's the hard part.")
         }
@@ -147,7 +160,7 @@ struct TaskRow: View {
     @ViewBuilder
     private var menuItems: some View {
         if !task.isStarted {
-            Button("Start", systemImage: "play.fill", action: onStart)
+            Button("Start", systemImage: "play.fill") { _ = start() }
         }
         Button("Mark as Done", systemImage: "checkmark.circle", action: onDone)
         Menu("Category") { categoryPicker }

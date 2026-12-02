@@ -42,8 +42,8 @@ struct SettingsView: View {
         .confirmationDialog("Delete all completed tasks?", isPresented: $confirmClear) {
             Button("Clear Completed", role: .destructive) { store.clearCompleted() }
         } message: { Text("This can’t be undone.") }
-        .confirmationDialog("Reset your streak and start count to zero?", isPresented: $confirmReset) {
-            Button("Reset Streak", role: .destructive) { store.resetStats() }
+        .confirmationDialog("Reset your streaks, sparks and counters to zero?", isPresented: $confirmReset) {
+            Button("Reset Stats", role: .destructive) { store.resetStats() }
         } message: { Text("This can’t be undone.") }
     }
 
@@ -132,22 +132,14 @@ struct SettingsView: View {
 
     private var sound: some View {
         section("Sound", symbol: "speaker.wave.2.fill") {
-            row("Sound on Start") {
+            row("Sounds", detail: "Start, finish and ignition sounds") {
                 Toggle("", isOn: $settings.soundEnabled).toggleStyle(.switch).labelsHidden()
             }
-            row("Sound") {
-                Picker("", selection: $settings.soundName) {
-                    ForEach(AppSettings.sounds, id: \.self) { Text($0).tag($0) }
-                }
-                .labelsHidden().fixedSize()
-                .onChange(of: settings.soundName) { RewardEffects.playStartSound(force: true) }
-            }
-            .disabled(!settings.soundEnabled)
             row("Volume") {
                 HStack(spacing: 8) {
                     Image(systemName: "speaker.fill").foregroundStyle(.secondary)
                     Slider(value: $settings.volume, in: 0...1) { editing in
-                        if !editing { RewardEffects.playStartSound(force: true) }
+                        if !editing { RewardSounds.play(.spark, force: true) }
                     }
                     .frame(width: 160)
                     Image(systemName: "speaker.wave.3.fill").foregroundStyle(.secondary)
@@ -165,6 +157,10 @@ struct SettingsView: View {
             row("Playful motion", detail: "Bouncy, cursor-reactive glass") {
                 Toggle("", isOn: $settings.playfulMotion).toggleStyle(.switch).labelsHidden()
             }
+            row("Reduce motion", detail: "Calmer rewards: glows instead of flying particles. Follows your Mac until changed.") {
+                Toggle("", isOn: Binding(get: { settings.reduceMotion }, set: { settings.setReduceMotion($0) }))
+                    .toggleStyle(.switch).labelsHidden()
+            }
         }
     }
 
@@ -173,7 +169,7 @@ struct SettingsView: View {
             HStack(spacing: 10) {
                 Button("Clear completed tasks") { confirmClear = true }
                     .buttonStyle(.glass)
-                Button("Reset streak") { confirmReset = true }
+                Button("Reset stats") { confirmReset = true }
                     .buttonStyle(.glass)
                 Spacer()
             }

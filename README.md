@@ -63,6 +63,18 @@ It downloads the latest Spark, puts it in Applications and opens it. You can [re
 | **See everything** | Click **⤢** for the big board, sorted by category |
 | **Settings** | Click **⚙** to pick a theme and change reminders, sound, haptics and more |
 
+### Why it feels good
+
+Spark's rewards are built on how motivation actually works:
+
+- **Every Start fires a neuron.** A pulse runs down the task and bursts into a golden spark, with a sound and a trackpad click, the instant you press.
+- **Rewards vary.** Most starts are a normal spark, some are a bigger **Surge**, and about 1 in 20 is a **Rare spark** with a golden flare. Starting a task you've been avoiding is always at least a Surge.
+- **Momentum.** Start several things in a row and each sound rises a note higher.
+- **Ignition.** After you start, a ring fills over two minutes. Stick with it and it ignites 🔥.
+- **Your network.** Every start lights a neuron and every finish wires two together. Click the brain at the top to see this week's network and past weeks.
+- **Gentle streaks.** Your streak counts days you started something, and one missed day a week never breaks it.
+- **A Sunday recap** tells you how many things you started that week.
+
 When you mention a day but no time ("tomorrow"), Spark uses 9 AM. You can change that in Settings.
 
 When a reminder pops up, you can press **Start** or **Snooze 1h** right on the notification.
@@ -88,7 +100,10 @@ Spark is a SwiftUI app built with Swift Package Manager. Only the Xcode Command 
 ```bash
 ./build.sh            # build, install to /Applications and launch
 ./build.sh release    # universal build → dist/Spark.dmg and dist/Spark.zip
+build/Spark.app/Contents/MacOS/Spark --self-test   # checks rewards, sounds, haptics and real clicks
 ```
+
+All reward tuning lives in `RewardConfig` (`Sources/Spark/RewardEngine.swift`). Sounds are in `Resources/Sounds` and can be regenerated with `swift scripts/make_sounds.swift`.
 
 - Requires macOS 26 and Swift 6.
 - Strength-controlled trackpad haptics use Apple's private `MultitouchSupport` framework, loaded at runtime with a fallback to `NSHapticFeedbackManager`. This works fine outside the App Store but would need to change for an App Store build.
