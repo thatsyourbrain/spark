@@ -135,9 +135,11 @@ struct ContentView: View {
                     }
                 }
                 .font(.system(size: 11))
+                .lineLimit(1)
                 .animation(.spring(response: 0.4, dampingFraction: 0.7), value: flash)
             }
-            Spacer()
+            .layoutPriority(-1)              // the subtitle gives way before the stats do
+            Spacer(minLength: 6)
             GlassEffectContainer(spacing: 6) {
                 HStack(spacing: 6) {
                     statPill(symbol: "flame.fill", tint: Theme.primary, value: store.streak,
@@ -183,6 +185,8 @@ struct ContentView: View {
                 .monospacedDigit()
                 .contentTransition(.numericText(value: Double(value)))
         }
+        .lineLimit(1)
+        .fixedSize()                     // "10" must never break onto two lines
         .font(.system(size: 12, weight: .semibold, design: .rounded))
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -365,10 +369,13 @@ struct ContentView: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            shortcut("⌥ Space", "open").help("Press Option + Space anywhere to open Spark")
-            shortcut("↩", "add").help("Press Return to add the task")
-            shortcut("#tag", "group").help("Add #school, #work, #health… to pick a category")
-            shortcut("#1–5", "rank").help("Add #1 (most important) to #5 (least) to rank it within its category")
+            // Show as many hints as fit, whole: never a cut-off "⌥ Sp…".
+            ViewThatFits(in: .horizontal) {
+                hints([.open, .add, .tag, .rank])
+                hints([.open, .tag, .rank])
+                hints([.tag, .rank])
+                hints([.rank])
+            }
             Spacer(minLength: 4)
             HStack(spacing: 6) {
                 footerIcon("arrow.up.left.and.arrow.down.right", help: "Open full screen") { onExpand(false) }
@@ -379,6 +386,22 @@ struct ContentView: View {
         .lineLimit(1)
         .font(.system(size: 10))
         .foregroundStyle(.tertiary)
+    }
+
+    private enum Hint { case open, add, tag, rank }
+
+    private func hints(_ list: [Hint]) -> some View {
+        HStack(spacing: 8) {
+            ForEach(list, id: \.self) { hint in
+                switch hint {
+                case .open: shortcut("⌥ Space", "open").help("Press Option + Space anywhere to open Spark")
+                case .add: shortcut("↩", "add").help("Press Return to add the task")
+                case .tag: shortcut("#tag", "group").help("Add #school, #work, #health… to pick a category")
+                case .rank: shortcut("#1–5", "rank").help("Add #1 (most important) to #5 (least) to rank it within its category")
+                }
+            }
+        }
+        .fixedSize()
     }
 
     private func footerIcon(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {

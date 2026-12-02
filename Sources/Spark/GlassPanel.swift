@@ -52,7 +52,7 @@ struct GlassPanelRoot: View {
             // Tracks the cursor in its own small view, so moving the mouse only redraws the rim.
             .modifier(LiquidRimHover(shape: shape))
             .onGeometryChange(for: CGSize.self) { $0.size } action: { onSize($0) }
-            .shadow(color: .black.opacity(0.5), radius: 24, y: 12)
+            .background { CardShadow(shape: shape) }
             // Siri-style drop: overshoots, then settles. (Transform + fade only: cheap to animate.)
             .scaleEffect(x: state.isOpen ? 1 : 0.9, y: state.isOpen ? 1 : 0.8, anchor: .top)
             .offset(y: state.isOpen ? 0 : -16)
@@ -63,6 +63,37 @@ struct GlassPanelRoot: View {
             // so it never jumps when content grows or shrinks.
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .preferredColorScheme(.dark)
+    }
+}
+
+/// An even, soft shadow around a see-through card.
+///
+/// It's cast by a solid copy of the card's shape (so it doesn't get lighter or darker with what's
+/// behind the glass), then cut out where the card is, so none of it shows through the glass.
+/// Three layers: a crisp contact edge, a key shadow and a wide, faint ambient one. Each is sized
+/// to fade out fully inside the window's margins, so it never ends in a hard line.
+struct CardShadow<S: Shape>: View {
+    let shape: S
+
+    /// (opacity, blur radius, downward offset)
+    static var layers: [(Double, CGFloat, CGFloat)] { [(0.22, 1.5, 1), (0.30, 6, 6), (0.20, 12, 12)] }
+
+    var body: some View {
+        ZStack {
+            ForEach(Self.layers.indices, id: \.self) { i in
+                let (opacity, radius, y) = Self.layers[i]
+                shape.fill(.black).shadow(color: .black.opacity(opacity), radius: radius, y: y)
+            }
+        }
+        .compositingGroup()
+        .mask {
+            ZStack {
+                Rectangle().padding(-120)
+                shape.fill(.black).blendMode(.destinationOut)
+            }
+            .compositingGroup()
+        }
+        .allowsHitTesting(false)
     }
 }
 

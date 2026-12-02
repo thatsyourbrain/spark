@@ -58,6 +58,7 @@ final class SelfTest: NSObject, NSApplicationDelegate {
         section("Smart nudge timing"); nudgeTiming()
         section("Apple Reminders import"); remindersImport()
         section("Old notifications and one Spark at a time"); staleNotifications()
+        section("Panel shadow and layout"); panelShadow()
         rowSnapshot()
     }
 
@@ -562,6 +563,54 @@ extension SelfTest {
             .filter { $0.processIdentifier != mine }
         check(Set(SingleInstance.otherInstances().map(\.processIdentifier)) == Set(installed.map(\.processIdentifier)),
               "a running copy of Spark is found (\(installed.count) running besides this test)")
+    }
+
+    fileprivate func panelShadow() {
+        // Render just the shadow, card-sized, inside the window's margins, and read its alpha.
+        let card = CGSize(width: 360, height: 420)
+        let m = GlassPanelRoot.margins
+        let shape = RoundedRectangle(cornerRadius: GlassPanelRoot.cornerRadius, style: .continuous)
+        let view = CardShadow(shape: shape).frame(width: card.width, height: card.height).padding(m)
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 1
+        guard let cg = renderer.cgImage,
+              let data = cg.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else {
+            check(false, "shadow renders"); return
+        }
+        let w = cg.width, h = cg.height, bpr = cg.bytesPerRow, bpp = cg.bitsPerPixel / 8
+        let alphaIndex = (cg.alphaInfo == .premultipliedFirst || cg.alphaInfo == .first) ? 0 : 3
+        func alpha(_ x: Int, _ y: Int) -> Double { Double(bytes[y * bpr + x * bpp + alphaIndex]) / 255 }
+        var edge = 0.0
+        for x in 0..<w { edge = max(edge, alpha(x, 0), alpha(x, h - 1)) }
+        for y in 0..<h { edge = max(edge, alpha(0, y), alpha(w - 1, y)) }
+        check(edge < 0.02, String(format: "the shadow fades out before every window edge (max %.3f at the edge)", edge))
+        let midY = Int(m.top + card.height / 2)
+        let left = alpha(Int(m.leading) - 6, midY), right = alpha(w - Int(m.trailing) + 5, midY)
+        check(abs(left - right) < 0.02 && left > 0.03, String(format: "it's even on both sides (%.2f vs %.2f)", left, right))
+        let below = alpha(w / 2, Int(m.top + card.height) + 6)
+        let above = alpha(w / 2, max(Int(m.top) - 3, 0))
+        check(below > above, String(format: "it falls softly downward (%.2f below, %.2f above)", below, above))
+        let inside = alpha(w / 2, Int(m.top + card.height / 2))
+        check(inside < 0.01, "none of it shows through the glass card")
+
+        // The panel with a two-digit spark count: nothing wraps or gets cut off.
+        let store = tempStore("panel")
+        store.importTasks((0..<12).map { SparkTask(title: "Task \($0)", due: nil) })
+        for task in store.tasks.prefix(10) { store.start(task.id) }
+        check(store.sparksToday == 10, "10 sparks today")
+        let state = PanelState(); state.isOpen = true
+        let root = GlassPanelRoot(state: state, store: store, focus: PopoverFocus(), onClose: {}, onExpand: { _ in }, onSize: { _ in })
+        let host = NSHostingView(rootView: root)
+        let size = host.fittingSize
+        check(abs(size.width - (360 + m.leading + m.trailing)) < 1, "the panel keeps its 360-pt width (\(Int(size.width - m.leading - m.trailing)))")
+        if let dir = ProcessInfo.processInfo.environment["SPARK_SNAPSHOT_DIR"] {
+            let r = ImageRenderer(content: root.environment(\.colorScheme, .dark).frame(width: size.width, height: size.height))
+            r.scale = 2
+            if let tiff = r.nsImage?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+                try? rep.representation(using: .png, properties: [:])?
+                    .write(to: URL(fileURLWithPath: dir).appendingPathComponent("panel.png"))
+            }
+        }
     }
 
     /// Set SPARK_SNAPSHOT_DIR to save a picture of rows in each new state.
